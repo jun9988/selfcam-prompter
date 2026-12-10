@@ -8,42 +8,46 @@
   <title>셀프캠 프롬프터 (4K/HD)</title>
   <style>
     :root {
-      --bg: #08080A;
-      --panel: rgba(18, 18, 22, 0.88);
+      --bg: #09090C;
+      --surface: #141418;
+      --surface-2: #1E1E24;
+      --panel: rgba(18, 18, 22, 0.86);
       --border: rgba(255, 255, 255, 0.14);
       --text: #FFFFFF;
       --muted: #A1A1AA;
       --accent: #FF3B5C;
+      --green: #22C55E;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
-      overflow: hidden;
+      overflow-x: hidden;
     }
 
-    .wrap {
+    /* Top Section: Camera Stage (fits nicely in viewport, scrollable down to editor) */
+    .cam-section {
       position: relative;
       width: 100%;
-      height: 100dvh;
+      height: 86dvh;
+      min-height: 520px;
       display: flex;
       align-items: center;
       justify-content: center;
       background: #000;
+      overflow: hidden;
     }
 
-    /* Aspect ratio container */
     .cam-stage {
       position: relative;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #111;
+      background: #0B0B0E;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -61,11 +65,15 @@
       max-height: 100%;
     }
 
+    /* Default: contain (full wide angle without zooming in on face) */
     video#preview {
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       background: #000;
+    }
+    video#preview.fill-cover {
+      object-fit: cover;
     }
     video#preview.mirrored {
       transform: scaleX(-1);
@@ -77,9 +85,9 @@
       left: 0;
       right: 0;
       top: 11%;
-      height: 46%;
+      height: 44%;
       padding: 12px 18px;
-      background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.34) 75%, rgba(0,0,0,0) 100%);
+      background: linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.34) 75%, rgba(0,0,0,0) 100%);
       overflow-y: auto;
       scrollbar-width: none;
       z-index: 5;
@@ -94,25 +102,25 @@
       text-align: center;
       white-space: pre-wrap;
       word-break: keep-all;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
-      padding-bottom: 40vh;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+      padding-bottom: 36vh;
     }
 
     /* Top HUD */
     .top-bar {
       position: absolute;
       top: max(10px, env(safe-area-inset-top));
-      left: 12px;
-      right: 12px;
+      left: 10px;
+      right: 10px;
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
       gap: 6px;
       z-index: 15;
     }
     .pill-group {
       display: flex;
-      gap: 6px;
+      gap: 5px;
       align-items: center;
       flex-wrap: wrap;
     }
@@ -120,9 +128,9 @@
       background: var(--panel);
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 6px 10px;
+      padding: 6px 9px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       backdrop-filter: blur(8px);
@@ -135,11 +143,12 @@
       display: none;
       align-items: center;
       gap: 5px;
-      background: rgba(220, 38, 38, 0.9);
+      background: rgba(220, 38, 38, 0.92);
       padding: 5px 10px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
+      flex-shrink: 0;
     }
     .rec-badge.on { display: inline-flex; }
     .dot {
@@ -151,39 +160,12 @@
     }
     @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
 
-    /* Bottom Controls */
-    .bottom-bar {
+    /* Bottom Cam Controls */
+    .cam-controls {
       position: absolute;
-      bottom: max(12px, env(safe-area-inset-bottom));
-      left: 12px;
-      right: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      z-index: 15;
-    }
-    .script-input-box {
-      display: flex;
-      gap: 6px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 8px 10px;
-      backdrop-filter: blur(10px);
-    }
-    .script-input-box textarea {
-      flex: 1;
-      background: transparent;
-      border: none;
-      color: #FFF;
-      font-size: 14px;
-      line-height: 1.4;
-      resize: none;
-      height: 44px;
-      outline: none;
-      font-family: inherit;
-    }
-    .action-row {
+      bottom: 10px;
+      left: 10px;
+      right: 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -191,8 +173,9 @@
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 8px 12px;
+      padding: 9px 12px;
       backdrop-filter: blur(10px);
+      z-index: 15;
     }
     .rec-btn {
       width: 54px;
@@ -206,13 +189,13 @@
     }
     .rec-btn.recording {
       border-radius: 12px;
-      transform: scale(0.85);
+      transform: scale(0.86);
       background: #DC2626;
     }
     .ctrl-col {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 5px;
       flex: 1;
       min-width: 0;
     }
@@ -241,7 +224,62 @@
       accent-color: var(--accent);
     }
 
-    /* Camera Start / Permission Overlay */
+    /* Scroll Hint Bar */
+    .scroll-hint {
+      text-align: center;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+
+    /* Bottom Section: Big Square Script Editor */
+    .editor-section {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 16px 14px calc(28px + env(safe-area-inset-bottom));
+    }
+    .editor-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .editor-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .big-textarea {
+      width: 100%;
+      min-height: 300px;
+      padding: 16px;
+      border-radius: 16px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: #FFF;
+      font-size: 16px;
+      line-height: 1.65;
+      font-family: inherit;
+      resize: vertical;
+      outline: none;
+    }
+    .big-textarea:focus {
+      border-color: var(--accent);
+    }
+    .editor-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Start / Permission Overlay */
     .start-overlay {
       position: absolute;
       inset: 0;
@@ -272,10 +310,70 @@
       max-width: 340px;
       line-height: 1.5;
     }
+
+    /* Save / Discard Review Modal */
+    .review-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.88);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 50;
+      gap: 12px;
+    }
+    .review-modal.open { display: flex; }
+    .review-box {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .review-video {
+      width: 100%;
+      max-height: 55dvh;
+      border-radius: 12px;
+      background: #000;
+    }
+    .review-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-save {
+      flex: 1;
+      padding: 13px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #FFF;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      text-decoration: none;
+    }
+    .btn-discard {
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <!-- Camera & Prompter Stage -->
+  <section class="cam-section">
     <div class="cam-stage r-9-16" id="camStage">
       <video id="preview" class="mirrored" playsinline muted autoplay></video>
 
@@ -288,30 +386,26 @@
           <button class="chip" id="btnRatio" onclick="cycleRatio()">비율: 자동 (9:16)</button>
           <button class="chip" id="btnQuality" onclick="toggleQuality()">화질: 4K</button>
           <button class="chip active" id="btnMirror" onclick="toggleMirror()">좌우반전 ON</button>
+          <button class="chip" id="btnFit" onclick="toggleFit()">화각: 넓게</button>
         </div>
         <div class="rec-badge" id="recBadge"><span class="dot"></span><span id="recTime">00:00</span></div>
       </div>
 
-      <div class="bottom-bar">
-        <div class="script-input-box">
-          <textarea id="scriptInput" placeholder="여기에 대본을 입력하면 위 셀프캠 화면에 바로 뜹니다..." oninput="syncScript()"></textarea>
-        </div>
-        <div class="action-row">
-          <div class="ctrl-col">
-            <div class="ctrl-row">
-              <button class="mini-btn" id="btnScroll" onclick="toggleAutoScroll()">▶ 대본 스크롤</button>
-              <button class="mini-btn" onclick="resetScroll()">⏮ 처음</button>
-              <span style="font-size:11px; color:#A1A1AA;">속도</span>
-              <input type="range" id="speedRange" min="0.5" max="4.0" step="0.1" value="1.6" />
-            </div>
-            <div class="ctrl-row">
-              <span style="font-size:11px; color:#A1A1AA;">글자</span>
-              <input type="range" id="sizeRange" min="16" max="42" step="2" value="24" oninput="syncFont()" />
-              <span id="resInfo" style="font-size:11px; color:#A1A1AA;">대기 중</span>
-            </div>
+      <div class="cam-controls">
+        <div class="ctrl-col">
+          <div class="ctrl-row">
+            <button class="mini-btn" id="btnScroll" onclick="toggleAutoScroll()">▶ 대본 스크롤</button>
+            <button class="mini-btn" onclick="resetScroll()">⏮ 처음</button>
+            <span style="font-size:11px; color:#A1A1AA;">속도</span>
+            <input type="range" id="speedRange" min="0.5" max="4.0" step="0.1" value="1.6" />
           </div>
-          <button class="rec-btn" id="recBtn" onclick="toggleRecord()" title="녹화 시작/중지"></button>
+          <div class="ctrl-row">
+            <span style="font-size:11px; color:#A1A1AA;">글자</span>
+            <input type="range" id="sizeRange" min="16" max="42" step="2" value="24" oninput="syncFont()" />
+            <span id="resInfo" style="font-size:11px; color:#A1A1AA;">대기 중</span>
+          </div>
         </div>
+        <button class="rec-btn" id="recBtn" onclick="toggleRecord()" title="녹화 시작/중지"></button>
       </div>
 
       <div class="start-overlay" id="startOverlay">
@@ -322,6 +416,42 @@
         </p>
         <button class="start-btn" onclick="startCamera()">카메라 켜기 (4K/HD)</button>
         <div class="err-msg" id="errMsg"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scroll Hint -->
+  <div class="scroll-hint" onclick="document.getElementById('editorSection').scrollIntoView({behavior:'smooth'})">
+    ⬇️ 아래로 스크롤해서 대본 입력하기 (입력하면 위 화면에 바로 뜹니다)
+  </div>
+
+  <!-- Big Script Editor Section -->
+  <section class="editor-section" id="editorSection">
+    <div class="editor-header">
+      <h2 class="editor-title">📝 대본 입력창</h2>
+      <div style="display:flex; gap:6px;">
+        <button class="mini-btn" onclick="clearScript()">비우기</button>
+        <button class="mini-btn" onclick="window.scrollTo({top:0, behavior:'smooth'})">⬆️ 촬영 화면으로</button>
+      </div>
+    </div>
+    <textarea class="big-textarea" id="scriptInput" placeholder="여기에 촬영할 대본을 크게 편하게 입력하세요. 입력하는 즉시 위 셀프캠 화면에 반영됩니다." oninput="syncScript()"></textarea>
+    <div class="editor-footer">
+      <span id="charCount">0자</span>
+      <span>입력 내용은 기기에 자동 저장됩니다</span>
+    </div>
+  </section>
+
+  <!-- Review & Save Choice Modal -->
+  <div class="review-modal" id="reviewModal">
+    <div class="review-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:16px;">🎬 촬영 완료 — 저장할까요?</strong>
+        <span id="fileMeta" style="font-size:12px; color:#A1A1AA;"></span>
+      </div>
+      <video class="review-video" id="reviewVideo" controls playsinline></video>
+      <div class="review-actions">
+        <button class="btn-discard" onclick="discardVideo()">🗑 버리기</button>
+        <a class="btn-save" id="downloadLink" download="selfcam.mp4" onclick="afterSaveClick()">💾 동영상 저장하기</a>
       </div>
     </div>
   </div>
@@ -335,9 +465,11 @@
     let stream = null;
     let recorder = null;
     let chunks = [];
+    let recordedBlobUrl = null;
     let isRecording = false;
-    let isMirrored = true;
-    let quality = "4k"; // 4k | hd
+    let isMirrored = true; // Default ON
+    let isCover = false;   // Default OFF (wide angle contain)
+    let quality = "4k";    // 4k | hd
     let ratioMode = "auto"; // auto | 9-16 | 16-9
 
     let isScrolling = false;
@@ -348,12 +480,19 @@
 
     // Default sample script
     const saved = localStorage.getItem("cam_tp_script");
-    scriptInput.value = saved || "안녕하세요!\n여기에 대본을 입력하면\n내 얼굴 화면 위에 대본이 바로 뜹니다.\n\n녹화 버튼을 누르고\n대본 스크롤을 켜서 촬영해 보세요!";
+    scriptInput.value = saved !== null ? saved : "안녕하세요!\n여기에 대본을 입력하면\n위 셀프캠 화면에 대본이 바로 뜹니다.\n\n녹화 버튼을 누르고\n대본 스크롤을 켜서 촬영해 보세요!";
     syncScript();
 
     function syncScript() {
       prompterText.textContent = scriptInput.value;
+      document.getElementById("charCount").textContent = scriptInput.value.length + "자";
       localStorage.setItem("cam_tp_script", scriptInput.value);
+    }
+
+    function clearScript() {
+      scriptInput.value = "";
+      syncScript();
+      scriptInput.focus();
     }
 
     function syncFont() {
@@ -386,6 +525,14 @@
       btn.classList.toggle("active", isMirrored);
     }
 
+    function toggleFit() {
+      isCover = !isCover;
+      preview.classList.toggle("fill-cover", isCover);
+      const btn = document.getElementById("btnFit");
+      btn.textContent = "화각: " + (isCover ? "꽉 채움" : "넓게");
+      btn.classList.toggle("active", isCover);
+    }
+
     function toggleQuality() {
       quality = quality === "4k" ? "hd" : "4k";
       document.getElementById("btnQuality").textContent = "화질: " + (quality === "4k" ? "4K" : "HD");
@@ -409,6 +556,7 @@
             facingMode: "user",
             width: { ideal: eff === "16-9" ? w : h },
             height: { ideal: eff === "16-9" ? h : w },
+            aspectRatio: { ideal: eff === "16-9" ? 16 / 9 : 9 / 16 },
             frameRate: { ideal: 30, max: 60 }
           },
           audio: true
@@ -420,7 +568,7 @@
         const s = track.getSettings();
         document.getElementById("resInfo").textContent = `${s.width || "?"}×${s.height || "?"}`;
       } catch (e) {
-        errEl.textContent = "카메라를 열 수 없어요: " + (e.message || e.name) + "\n(사파리 HTTPS 주소에서 열어야 카메라 권한이 허용됩니다)";
+        errEl.textContent = "카메라를 열 수 없어요: " + (e.message || e.name);
       }
     }
 
@@ -475,7 +623,7 @@
       }
       recorder = new MediaRecorder(stream, opts);
       recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-      recorder.onstop = saveVideo;
+      recorder.onstop = openReviewModal;
       recorder.start(1000);
 
       isRecording = true;
@@ -499,18 +647,41 @@
       if (recorder && recorder.state !== "inactive") recorder.stop();
     }
 
-    function saveVideo() {
+    function openReviewModal() {
       const mime = (recorder && recorder.mimeType) || "video/mp4";
       const ext = mime.includes("webm") ? "webm" : "mp4";
       const blob = new Blob(chunks, { type: mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `selfcam_${Date.now()}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (recordedBlobUrl) URL.revokeObjectURL(recordedBlobUrl);
+      recordedBlobUrl = URL.createObjectURL(blob);
+
+      const mb = (blob.size / (1024 * 1024)).toFixed(1);
+      document.getElementById("fileMeta").textContent = `${recSec}초 · ${mb}MB`;
+
+      const rv = document.getElementById("reviewVideo");
+      rv.src = recordedBlobUrl;
+
+      const dl = document.getElementById("downloadLink");
+      dl.href = recordedBlobUrl;
+      dl.download = `selfcam_${Date.now()}.${ext}`;
+
+      document.getElementById("reviewModal").classList.add("open");
+    }
+
+    function afterSaveClick() {
+      setTimeout(() => {
+        document.getElementById("reviewModal").classList.remove("open");
+      }, 400);
+    }
+
+    function discardVideo() {
+      document.getElementById("reviewModal").classList.remove("open");
+      const rv = document.getElementById("reviewVideo");
+      rv.pause();
+      rv.src = "";
+      if (recordedBlobUrl) {
+        URL.revokeObjectURL(recordedBlobUrl);
+        recordedBlobUrl = null;
+      }
     }
 
     window.addEventListener("resize", applyRatio);
