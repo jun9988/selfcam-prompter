@@ -582,9 +582,18 @@
     let mp4MuxerMod = null;
     let videoEncoder = null;
     let videoEncoderFailed = false;
+    let audioCtx = null;
+    let audioEncoder = null;
+    let audioEncoderFailed = false;
+    let audioSourceNode = null;
+    let audioProcNode = null;
+    let audioMuteGain = null;
+    let audioChunksList = [];
+    let useAudioEncoder = false;
     let audioRecorder = null;
     let audioChunks = [];
     let audioStopPromise = null;
+    let audioStartPerf = 0;
     let encodeCanvas = null;
     let encodeCtx = null;
     let encodeRaf = null;
@@ -811,11 +820,24 @@
       rafId = requestAnimationFrame(tickScroll);
     }
 
+    function ensureAudioCtx() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx || audioCtx.state === "closed") {
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
     function toggleRecord() {
       if (!stream) {
         startCamera();
         return;
       }
+      ensureAudioCtx();
       if (isCountingDown) {
         cancelCountdown();
         return;
@@ -1039,7 +1061,7 @@
 
     async function pickVideoEncoderConfig(cw, ch) {
       const bitrate = quality === "4k" ? 8000000 : 5000000;
-      const codecs = ["avc1.42002a", "avc1.4d002a", "avc1.42001f"];
+      const codecs = ["avc1.42002a", "avc1.4d002a", "avc1.64002a", "avc1.420028", "avc1.42001f"];
       for (const codec of codecs) {
         const cfg = {
           codec,
@@ -1055,7 +1077,22 @@
           if (res && res.supported) return cfg;
         } catch (e) {}
       }
-      return { codec: "avc1.42001f", width: cw, height: ch, bitrate: 4000000, framerate: 30, avc: { format: "avc" } };
+      throw new Error("No supported H.264 encoder config for " + cw + "x" + ch);
+    }
+
+    async function pickAudioEncoderConfig(sampleRate) {
+      if (typeof AudioEncoder !== "function") return null;
+      const cfg = {
+        codec: "mp4a.40.2",
+        sampleRate,
+        numberOfChannels: 1,
+        bitrate: 128000
+      };
+      try {
+        const res = await AudioEncoder.isConfigSupported(cfg);
+        if (res && res.supported) return cfg;
+      } catch (e) {}
+      return null;
     }
 
     async function startRecord() {
@@ -1073,12 +1110,15 @@
     }
 
     async function startWebCodecsRecord() {
-      const vw = preview.videoWidth || 1080;
-      const vh = preview.videoHeight || 1920;
-      const maxLong = quality === "4k" ? 1920 : 1280;
-      const scale = Math.min(1, maxLong / Math.max(vw, vh));
-      encoderWidth = Math.round((vw * scale) / 2) * 2;
-      encoderHeight = Math.round((vh * scale) / 2) * 2;
+      const isLand = window.innerWidth > window.innerHeight;
+      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
+      if (eff === "16-9") {
+        encoderWidth = quality === "4k" ? 1920 : 1280;
+        encoderHeight = quality === "4k" ? 1080 : 720;
+      } else {
+        encoderWidth = quality === "4k" ? 1080 : 720;
+        encoderHeight = quality === "4k" ? 1920 : 1280;
+      }
 
       if (!encodeCanvas) encodeCanvas = document.createElement("canvas");
       encodeCanvas.width = encoderWidth;
@@ -1086,8 +1126,12 @@
       encodeCtx = encodeCanvas.getContext("2d", { alpha: false, desynchronized: true });
 
       videoChunksList = [];
+      audioChunksList = [];
       frameIndex = 0;
       videoEncoderFailed = false;
+      audioEncoderFailed = false;
+      useAudioEncoder = false;
+      audioStartPerf = 0;
 
       const cfg = await pickVideoEncoderConfig(encoderWidth, encoderHeight);
       videoEncoder = new VideoEncoder({
@@ -1109,15 +1153,83 @@
       });
       videoEncoder.configure(cfg);
 
-      // Record clean audio-only track via MediaRecorder (no canvas timing issue!)
-      audioChunks = [];
       const audioTracks = stream.getAudioTracks();
-      if (audioTracks.length) {
+      const ctx = audioTracks.length ? ensureAudioCtx() : null;
+      const aCfg = ctx ? await pickAudioEncoderConfig(ctx.sampleRate) : null;
+
+      recStartPerf = performance.now();
+
+      if (audioTracks.length && ctx && aCfg && typeof AudioData === "function") {
+        useAudioEncoder = true;
+        const aStream = new MediaStream(audioTracks);
+        audioEncoder = new AudioEncoder({
+          output: (chunk, meta) => {
+            const buf = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(buf);
+            audioChunksList.push({
+              data: buf,
+              type: chunk.type,
+              timestamp: chunk.timestamp,
+              duration: chunk.duration || 21333,
+              meta
+            });
+          },
+          error: e => {
+            console.error("AudioEncoder error:", e);
+            audioEncoderFailed = true;
+          }
+        });
+        audioEncoder.configure(aCfg);
+
+        audioSourceNode = ctx.createMediaStreamSource(aStream);
+        audioProcNode = ctx.createScriptProcessor(2048, 1, 1);
+        audioMuteGain = ctx.createGain();
+        audioMuteGain.gain.value = 0;
+
+        let audioSampleCursor = 0;
+        let audioBaseUs = null;
+
+        audioProcNode.onaudioprocess = ev => {
+          if (!isRecording || !audioEncoder || audioEncoder.state !== "configured") return;
+          const input = ev.inputBuffer.getChannelData(0);
+          const sr = ctx.sampleRate;
+          const chunkDurUs = Math.round((input.length / sr) * 1000000);
+          const nowUs = Math.max(0, Math.round((performance.now() - recStartPerf) * 1000) - chunkDurUs);
+          if (audioBaseUs === null) {
+            audioBaseUs = nowUs;
+          }
+          let tsUs = audioBaseUs + Math.round((audioSampleCursor / sr) * 1000000);
+          if (Math.abs(tsUs - nowUs) > 40000) {
+            tsUs = nowUs;
+            audioBaseUs = nowUs - Math.round((audioSampleCursor / sr) * 1000000);
+          }
+          const copy = new Float32Array(input);
+          const ad = new AudioData({
+            format: "f32",
+            sampleRate: sr,
+            numberOfFrames: copy.length,
+            numberOfChannels: 1,
+            timestamp: tsUs,
+            data: copy
+          });
+          audioEncoder.encode(ad);
+          ad.close();
+          audioSampleCursor += copy.length;
+        };
+
+        audioSourceNode.connect(audioProcNode);
+        audioProcNode.connect(audioMuteGain);
+        audioMuteGain.connect(ctx.destination);
+        audioStopPromise = Promise.resolve();
+      } else if (audioTracks.length) {
+        // Fallback: audio-only MediaRecorder with start-time offset tracking
+        audioChunks = [];
         const aStream = new MediaStream(audioTracks);
         const aOpts = {};
         if (MediaRecorder.isTypeSupported("audio/mp4")) aOpts.mimeType = "audio/mp4";
         else if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) aOpts.mimeType = "audio/webm;codecs=opus";
         audioRecorder = new MediaRecorder(aStream, aOpts);
+        audioRecorder.onstart = () => { audioStartPerf = performance.now(); };
         audioRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) audioChunks.push(e.data); };
         audioStopPromise = new Promise(resolve => {
           audioRecorder.onstop = () => resolve();
@@ -1132,7 +1244,6 @@
       document.getElementById("recBtn").classList.add("recording");
       document.getElementById("recBadge").classList.add("on");
       recSec = 0;
-      recStartPerf = performance.now();
       document.getElementById("recTime").textContent = "00:00";
       recIv = setInterval(() => {
         recSec = Math.floor((performance.now() - recStartPerf) / 1000);
@@ -1147,12 +1258,25 @@
         if (!lastFramePerf || now - lastFramePerf >= 32) {
           lastFramePerf = now;
           if (videoEncoder && videoEncoder.state === "configured" && videoEncoder.encodeQueueSize < 8 && preview.readyState >= 2 && preview.videoWidth > 0) {
+            const vw = preview.videoWidth;
+            const vh = preview.videoHeight;
+            const targetAspect = encoderWidth / encoderHeight;
+            const srcAspect = vw / vh;
+            let sx = 0, sy = 0, sw = vw, sh = vh;
+            if (srcAspect > targetAspect) {
+              sw = vh * targetAspect;
+              sx = (vw - sw) / 2;
+            } else if (srcAspect < targetAspect) {
+              sh = vw / targetAspect;
+              sy = (vh - sh) / 2;
+            }
+
             encodeCtx.save();
             if (isMirrored) {
               encodeCtx.translate(encoderWidth, 0);
               encodeCtx.scale(-1, 1);
             }
-            encodeCtx.drawImage(preview, 0, 0, encoderWidth, encoderHeight);
+            encodeCtx.drawImage(preview, sx, sy, sw, sh, 0, 0, encoderWidth, encoderHeight);
             encodeCtx.restore();
 
             const elapsedUs = Math.max(0, Math.round((performance.now() - recStartPerf) * 1000));
@@ -1178,9 +1302,27 @@
       document.getElementById("busyPill").classList.add("on");
 
       try {
+        if (audioProcNode) {
+          audioProcNode.onaudioprocess = null;
+          try { audioProcNode.disconnect(); } catch (e) {}
+          audioProcNode = null;
+        }
+        if (audioSourceNode) {
+          try { audioSourceNode.disconnect(); } catch (e) {}
+          audioSourceNode = null;
+        }
+        if (audioMuteGain) {
+          try { audioMuteGain.disconnect(); } catch (e) {}
+          audioMuteGain = null;
+        }
+
         if (videoEncoder && videoEncoder.state !== "closed") {
           await videoEncoder.flush();
           videoEncoder.close();
+        }
+        if (audioEncoder && audioEncoder.state !== "closed") {
+          await audioEncoder.flush();
+          audioEncoder.close();
         }
         if (audioRecorder && audioRecorder.state !== "inactive") {
           audioRecorder.stop();
@@ -1188,7 +1330,7 @@
         await audioStopPromise;
 
         let audioInfo = null;
-        if (audioChunks.length) {
+        if (!useAudioEncoder && audioChunks.length) {
           const aBlob = new Blob(audioChunks, { type: audioRecorder.mimeType || "audio/mp4" });
           if (aBlob.type.includes("mp4") || !aBlob.type) {
             const aBuf = await aBlob.arrayBuffer();
@@ -1196,7 +1338,9 @@
           }
         }
 
-        const hasAudio = audioInfo && audioInfo.frames.length > 0;
+        const hasEncodedAudio = useAudioEncoder && audioChunksList.length > 0;
+        const hasFallbackAudio = !useAudioEncoder && audioInfo && audioInfo.frames.length > 0;
+        const hasAudio = hasEncodedAudio || hasFallbackAudio;
         const { Muxer, ArrayBufferTarget } = mp4MuxerMod;
         const muxerOpts = {
           target: new ArrayBufferTarget(),
@@ -1208,7 +1352,13 @@
             height: encoderHeight
           }
         };
-        if (hasAudio) {
+        if (hasEncodedAudio) {
+          muxerOpts.audio = {
+            codec: "aac",
+            numberOfChannels: 1,
+            sampleRate: audioCtx ? audioCtx.sampleRate : 48000
+          };
+        } else if (hasFallbackAudio) {
           muxerOpts.audio = {
             codec: "aac",
             numberOfChannels: audioInfo.numberOfChannels,
@@ -1224,9 +1374,15 @@
           muxer.addVideoChunkRaw(vc.data, vc.type, vc.timestamp, dur, vc.meta);
         }
 
-        if (hasAudio) {
+        if (hasEncodedAudio) {
+          for (let i = 0; i < audioChunksList.length; i++) {
+            const ac = audioChunksList[i];
+            muxer.addAudioChunkRaw(ac.data, ac.type, ac.timestamp, ac.duration, ac.meta);
+          }
+        } else if (hasFallbackAudio) {
           const maxUs = actualMs * 1000;
-          let tsUs = 0;
+          const startOffsetUs = audioStartPerf ? Math.max(0, Math.round((audioStartPerf - recStartPerf) * 1000)) : 0;
+          let tsUs = startOffsetUs;
           const sr = audioInfo.sampleRate || 48000;
           for (let i = 0; i < audioInfo.frames.length; i++) {
             const f = audioInfo.frames[i];
@@ -1256,6 +1412,7 @@
         alert("영상 저장 중 오류가 발생했어요: " + e.message);
       } finally {
         videoEncoder = null;
+        audioEncoder = null;
         document.getElementById("busyPill").classList.remove("on");
       }
     }
