@@ -636,18 +636,22 @@
       mirrorCtx = mirrorCanvas.getContext("2d", { alpha: false, desynchronized: true });
 
       let running = true;
-      function draw() {
+      let lastDraw = 0;
+      function draw(now) {
         if (!running) return;
-        mirrorCtx.save();
-        mirrorCtx.translate(cw, 0);
-        mirrorCtx.scale(-1, 1);
-        mirrorCtx.drawImage(preview, 0, 0, cw, ch);
-        mirrorCtx.restore();
+        if (!lastDraw || now - lastDraw >= 32) {
+          lastDraw = now;
+          mirrorCtx.save();
+          mirrorCtx.translate(cw, 0);
+          mirrorCtx.scale(-1, 1);
+          mirrorCtx.drawImage(preview, 0, 0, cw, ch);
+          mirrorCtx.restore();
+        }
         mirrorRaf = requestAnimationFrame(draw);
       }
-      draw();
+      mirrorRaf = requestAnimationFrame(draw);
 
-      const canvasStream = mirrorCanvas.captureStream(30);
+      const canvasStream = mirrorCanvas.captureStream();
       const out = new MediaStream();
       canvasStream.getVideoTracks().forEach(t => out.addTrack(t));
       stream.getAudioTracks().forEach(t => out.addTrack(t));
@@ -774,6 +778,10 @@
             if (tsOff + 4 <= boxEnd && ctx.trackId != null) {
               ensureTrack(ctx.trackId).timescale = view.getUint32(tsOff) || 1000;
             }
+          } else if (type === "trex" && body + 24 <= boxEnd) {
+            const tid = view.getUint32(body + 4);
+            const defDur = view.getUint32(body + 12);
+            if (defDur > 0) ensureTrack(tid).defaultSampleDur = defDur;
           } else if (type === "stts" && body + 8 <= boxEnd && ctx.trackId != null) {
             const count = view.getUint32(body + 4);
             const info = ensureTrack(ctx.trackId);
@@ -835,11 +843,14 @@
         const info = trackInfo[tid];
         if (!info) return 1;
         const targetTicks = actualSec * info.timescale;
-        const measured = info.trunTotal > 0 ? info.trunTotal : info.sttsTotal;
+        let measured = info.trunTotal > 0 ? info.trunTotal : info.sttsTotal;
+        if (measured <= 0 && info.lastTfdt != null && info.firstTfdt != null && info.lastTfdt > info.firstTfdt) {
+          measured = info.lastTfdt - info.firstTfdt;
+        }
         if (measured <= 0) return 1;
         const ratio = targetTicks / measured;
-        // Only rescale when off by >3% or >1.5s
-        if (Math.abs(measured - targetTicks) > Math.max(info.timescale * 1.5, targetTicks * 0.03)) {
+        // Only rescale when off by >3% or >1.0s
+        if (Math.abs(measured - targetTicks) > Math.max(info.timescale * 1.0, targetTicks * 0.03)) {
           return ratio;
         }
         return 1;
@@ -911,6 +922,13 @@
               const fixed = Math.round(actualSec * movieTimescale);
               if (ver === 1) writeU64(durOff, fixed);
               else view.setUint32(durOff, Math.min(0xFFFFFFFF, fixed));
+            }
+          } else if (type === "trex" && body + 24 <= boxEnd) {
+            const tid = view.getUint32(body + 4);
+            const ratio = getTrackRatio(tid);
+            const defDur = view.getUint32(body + 12);
+            if (defDur > 0 && ratio !== 1) {
+              view.setUint32(body + 12, Math.max(1, Math.round(defDur * ratio)));
             }
           } else if (type === "stts" && body + 8 <= boxEnd && ctx.trackId != null) {
             const ratio = getTrackRatio(ctx.trackId);
