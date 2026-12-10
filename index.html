@@ -1188,6 +1188,7 @@
 
         let audioSampleCursor = 0;
         let audioBaseUs = null;
+        let lastAudioInUs = -1;
 
         audioProcNode.onaudioprocess = ev => {
           if (!isRecording || !audioEncoder || audioEncoder.state !== "configured") return;
@@ -1199,10 +1200,10 @@
             audioBaseUs = nowUs;
           }
           let tsUs = audioBaseUs + Math.round((audioSampleCursor / sr) * 1000000);
-          if (Math.abs(tsUs - nowUs) > 40000) {
-            tsUs = nowUs;
-            audioBaseUs = nowUs - Math.round((audioSampleCursor / sr) * 1000000);
+          if (tsUs <= lastAudioInUs) {
+            tsUs = lastAudioInUs + chunkDurUs;
           }
+          lastAudioInUs = tsUs;
           const copy = new Float32Array(input);
           const ad = new AudioData({
             format: "f32",
@@ -1367,17 +1368,24 @@
         }
 
         const muxer = new Muxer(muxerOpts);
+        let prevVideoTs = -1;
         for (let i = 0; i < videoChunksList.length; i++) {
           const vc = videoChunksList[i];
-          const nextTs = i + 1 < videoChunksList.length ? videoChunksList[i + 1].timestamp : actualMs * 1000;
-          const dur = Math.max(1000, nextTs - vc.timestamp);
-          muxer.addVideoChunkRaw(vc.data, vc.type, vc.timestamp, dur, vc.meta);
+          const ts = Math.max(vc.timestamp, prevVideoTs + 1000);
+          prevVideoTs = ts;
+          const nextTs = i + 1 < videoChunksList.length ? Math.max(videoChunksList[i + 1].timestamp, ts + 1000) : Math.max(actualMs * 1000, ts + 1000);
+          const dur = Math.max(1000, nextTs - ts);
+          muxer.addVideoChunkRaw(vc.data, vc.type, ts, dur, vc.meta);
         }
 
         if (hasEncodedAudio) {
+          let prevAudioTs = -1;
           for (let i = 0; i < audioChunksList.length; i++) {
             const ac = audioChunksList[i];
-            muxer.addAudioChunkRaw(ac.data, ac.type, ac.timestamp, ac.duration, ac.meta);
+            const dur = Math.max(1000, ac.duration || 21333);
+            const ts = Math.max(ac.timestamp, prevAudioTs + 1000);
+            prevAudioTs = ts;
+            muxer.addAudioChunkRaw(ac.data, ac.type, ts, dur, ac.meta);
           }
         } else if (hasFallbackAudio) {
           const maxUs = actualMs * 1000;
