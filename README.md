@@ -22,6 +22,6 @@ https://jun9988.github.io/selfcam-prompter/
 
 - 영상: WebCodecs `VideoEncoder`(H.264) + [mp4-muxer 5.1.3](https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.mjs). 저장 크기는 9:16 HD 720×1280, 4K 1080×1920 / 16:9 HD 1280×720, 4K 1920×1080으로 고정입니다.
 - 화각: 넓게는 카메라 화면 전체를 검은 여백과 함께, 꽉 채움은 미리보기와 같은 위치로 잘라서 넣습니다.
-- 소리: 녹화 버튼을 누르는 순간 AudioContext를 만들고 마이크를 붙여 `AudioEncoder`(AAC 128kbps, 모노)로 넣습니다. AAC 인코더가 없으면 오디오만 MediaRecorder로 받아 같은 MP4에 넣습니다.
-- 영상과 소리는 같은 시계(녹화 시작 시각)를 기준으로 맞추고, 소리는 샘플 수로만 시간을 셉니다.
-- `VideoEncoder`가 없는 브라우저에서는 MediaRecorder로 녹화합니다(보조).
+- 소리: 아이폰에서는 미리보기와 같은 캔버스에 마이크를 합쳐 `MediaRecorder` `video/mp4`(AAC)로 저장합니다. 다른 브라우저에서는 `AudioEncoder`가 실제로 조각을 낼 때만 WebCodecs(AAC, 없으면 Opus)로 넣고, 아니면 같은 MediaRecorder 경로를 씁니다. 마이크는 카메라와 함께 한 번만 받고 화질을 바꿔도 끄지 않습니다.
+- WebCodecs일 때 영상과 소리는 같은 시계(녹화 시작 시각)를 기준으로 맞추고, 소리는 샘플 수로만 시간을 셉니다.
+- 결과 창에 녹화 경로(WebCodecs 또는 MediaRecorder), 마이크 상태, 오디오 조각 수와 바이트 수가 나옵니다.

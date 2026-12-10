@@ -742,6 +742,7 @@
     const LS_PREFS = "cam_tp_prefs_v2";
     const params = new URLSearchParams(location.search);
     const FORCE_AUDIO = params.get("audio"); // test hook: aac | mr | opus | none
+    const REC_MODE = params.get("rec"); // mr forces MediaRecorder, wc forces WebCodecs
 
     const $ = (id) => document.getElementById(id);
     const stage = $("stage");
@@ -772,6 +773,7 @@
     // ---------- app state ----------
     let phase = "off"; // off | idle | count | rec | busy
     let stream = null;
+    let heldMic = null; // the one mic track, requested with the camera and kept across restarts
     let lockedRatio = null;
     let audioCtx = null;
     let audioCtxTrackId = "";
@@ -789,6 +791,55 @@
       const hi = prefs.quality === "4k";
       if (ratio === "16:9") return hi ? [1920, 1080] : [1280, 720];
       return hi ? [1080, 1920] : [720, 1280];
+    }
+
+    function isIOS() {
+      const ua = navigator.userAgent || "";
+      const iDevice = /iPad|iPhone|iPod/.test(ua);
+      const iPadOs = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+      return iDevice || iPadOs;
+    }
+    function isWebKit() {
+      const ua = navigator.userAgent || "";
+      return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua);
+    }
+    function setAudioSession() {
+      // Home Screen web apps otherwise interrupt the mic when capture starts.
+      try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (e) {}
+    }
+    function liveMic() {
+      if (heldMic && heldMic.readyState === "live") return heldMic;
+      const found = stream && stream.getAudioTracks().find((t) => t.readyState === "live");
+      if (found) heldMic = found;
+      return heldMic && heldMic.readyState === "live" ? heldMic : null;
+    }
+    function micStateLabel() {
+      const t = liveMic() || (stream && stream.getAudioTracks()[0]);
+      if (!t) return "none";
+      if (t.readyState !== "live") return t.readyState || "ended";
+      if (t.muted) return "muted";
+      if (t.enabled === false) return "disabled";
+      return "live";
+    }
+    function watchTrack(t) {
+      if (!t || t._watched) return;
+      t._watched = true;
+      t.addEventListener("ended", onTrackEnded);
+    }
+    function mediaRecorderMime() {
+      if (typeof MediaRecorder !== "function") return "";
+      const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"];
+      return types.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } }) || "";
+    }
+    function withTimeout(promise, ms) {
+      return new Promise((resolve) => {
+        let done = false;
+        const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, ms);
+        Promise.resolve(promise).then(
+          (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } },
+          () => { if (!done) { done = true; clearTimeout(timer); resolve(null); } }
+        );
+      });
     }
 
     // ---------- layout: the stage always has the exact aspect of the file being recorded ----------
@@ -919,12 +970,41 @@
       return "카메라를 열지 못했어요 (" + (n || e) + "). 다시 눌러 주세요.";
     }
 
+    async function requestCamera(video, keepMic) {
+      // ideal, not exact: a bare `false` is an exact constraint and iOS fails the whole
+      // getUserMedia (then the old code retried with audio:false, which is a silent video).
+      const audio = {
+        echoCancellation: { ideal: false },
+        noiseSuppression: { ideal: true },
+        autoGainControl: { ideal: true },
+        channelCount: { ideal: 1 }
+      };
+      const attempts = keepMic
+        ? [{ video, audio: false }, { video: { facingMode: "user" }, audio: false }]
+        : [
+            { video, audio },
+            { video: { facingMode: "user" }, audio },
+            { video: { facingMode: "user" }, audio: true }
+          ];
+      let last = null;
+      for (const c of attempts) {
+        try { return await navigator.mediaDevices.getUserMedia(c); }
+        catch (e) { last = e; }
+      }
+      if (!keepMic) {
+        try { return await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false }); }
+        catch (e) { last = e; }
+      }
+      throw last || new Error("camera");
+    }
+
     async function openCamera() {
       $("gateErr").textContent = "";
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         $("gateErr").textContent = cameraError({ name: "x" });
         return false;
       }
+      setAudioSession();
       const hi = prefs.quality === "4k";
       const video = {
         facingMode: "user",
@@ -932,40 +1012,51 @@
         height: { ideal: hi ? 2160 : 1080 },
         frameRate: { ideal: FPS, max: FPS }
       };
-      const audio = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } };
-      // Release the old camera first: iOS will not hand out a second 4K front-camera stream.
-      if (stream) stream.getTracks().forEach((t) => t.stop());
-      stream = null;
-      let next = null;
-      let micMissing = false;
-      try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        // Stop only the camera. The mic was requested once, with the video, and stays live
+        // across a quality / resolution change. iOS will not open a second front camera
+        // until the previous video track is stopped.
+        const keep = liveMic();
+        if (stream) stream.getVideoTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+        let next = null;
         try {
-          next = await navigator.mediaDevices.getUserMedia({ video, audio });
+          next = await requestCamera(video, !!keep);
         } catch (e) {
-          if (e && e.name === "NotAllowedError") throw e;
-          next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio });
-        }
-      } catch (e) {
-        try {
-          next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-          micMissing = true;
-        } catch (e2) {
-          showGate(cameraError(e2 || e));
+          showGate(cameraError(e));
           return false;
         }
+        const vTrack = next.getVideoTracks()[0];
+        if (!vTrack) {
+          next.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+          showGate(cameraError({ name: "NotFoundError" }));
+          return false;
+        }
+        if (keep && keep.readyState !== "live" && attempt === 0) {
+          // The platform ended the mic while the camera restarted. Ask for both again.
+          next.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+          heldMic = null;
+          continue;
+        }
+        const aTrack = (keep && keep.readyState === "live")
+          ? keep
+          : (next.getAudioTracks().find((t) => t.readyState === "live") || null);
+        next.getAudioTracks().forEach((t) => { if (t !== aTrack) { try { t.stop(); } catch (e) {} } });
+        if (aTrack) { aTrack.enabled = true; heldMic = aTrack; }
+        const micMissing = !aTrack;
+        stream = new MediaStream(aTrack ? [vTrack, aTrack] : [vTrack]);
+        stream.getTracks().forEach(watchTrack);
+        preview.srcObject = stream;
+        try { await preview.play(); } catch (e) {}
+        await waitForVideoSize();
+        $("gate").hidden = true;
+        setPhase("idle");
+        updateTech();
+        if (micMissing) toast("마이크 없이 카메라만 켜졌어요. 이대로 찍으면 소리가 없어요. 설정에서 마이크를 허용해 주세요.", true, 8000);
+        layout();
+        return true;
       }
-      if (!next.getAudioTracks().length) micMissing = true;
-      stream = next;
-      stream.getTracks().forEach((t) => t.addEventListener("ended", onTrackEnded));
-      preview.srcObject = stream;
-      try { await preview.play(); } catch (e) {}
-      await waitForVideoSize();
-      $("gate").hidden = true;
-      setPhase("idle");
-      updateTech();
-      if (micMissing) toast("마이크 없이 카메라만 켜졌어요. 이대로 찍으면 소리가 없어요. 설정에서 마이크를 허용해 주세요.", true, 8000);
-      layout();
-      return true;
+      showGate(cameraError({ name: "NotReadableError" }));
+      return false;
     }
     function waitForVideoSize() {
       return new Promise((resolve) => {
@@ -975,11 +1066,15 @@
         setTimeout(done, 2500);
       });
     }
-    function onTrackEnded() {
-      if (phase === "rec") stopRecording("카메라가 꺼져서 녹화를 멈췄어요.");
-      else if (phase !== "busy" && stream && stream.getVideoTracks().every((t) => t.readyState === "ended")) {
-        showGate("카메라가 꺼졌어요. 다시 켜 주세요.");
+    function onTrackEnded(ev) {
+      const track = ev && ev.target;
+      const videoDead = stream && stream.getVideoTracks().every((t) => t.readyState === "ended");
+      if (phase === "rec") {
+        if (videoDead) stopRecording("카메라가 꺼져서 녹화를 멈췄어요.");
+        else if (track && track.kind === "audio" && rec) rec.micState = "ended";
+        return;
       }
+      if (phase !== "busy" && videoDead) showGate("카메라가 꺼졌어요. 다시 켜 주세요.");
     }
     function showGate(err) {
       $("gate").hidden = false;
@@ -989,12 +1084,13 @@
     }
     function updateTech() {
       const v = stream && stream.getVideoTracks()[0];
-      const a = stream && stream.getAudioTracks()[0];
       const s = v ? v.getSettings() : {};
       const parts = [];
       if (v) parts.push(`카메라 ${s.width || preview.videoWidth}×${s.height || preview.videoHeight}`);
-      parts.push(a ? "마이크 연결됨" : "마이크 없음");
-      parts.push(typeof VideoEncoder === "function" ? "녹화 방식 WebCodecs H.264 MP4" : "녹화 방식 MediaRecorder(보조)");
+      parts.push("마이크 " + micStateLabel());
+      const mr = REC_MODE === "mr" || params.get("engine") === "mr" || (isIOS() && REC_MODE !== "wc") || typeof VideoEncoder !== "function";
+      parts.push(mr ? "저장 MediaRecorder" : "저장 WebCodecs");
+      parts.push(typeof AudioEncoder === "function" ? "AudioEncoder 있음" : "AudioEncoder 없음");
       $("techInfo").textContent = parts.join(", ");
     }
 
@@ -1014,32 +1110,55 @@
     }
 
     // ---------- audio: built inside the record tap so iOS lets the AudioContext run ----------
+    // The graph listens to a clone. MediaRecorder records the original track. Sharing one
+    // track with Web Audio and MediaRecorder yields a silent file on Safari.
     function armAudio() {
-      const track = stream && stream.getAudioTracks().find((t) => t.readyState === "live");
+      const track = liveMic();
       if (!track) return null;
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      if (!audioCtx || audioCtx.state === "closed" || audioCtxTrackId !== track.id) {
-        teardownAudioGraph();
-        if (audioCtx && audioCtx.state !== "closed") { try { audioCtx.close(); } catch (e) {} }
-        audioCtx = new AC();
-        audioCtxTrackId = track.id;
-        const source = audioCtx.createMediaStreamSource(new MediaStream([track]));
-        const proc = audioCtx.createScriptProcessor(2048, 1, 1);
-        const mute = audioCtx.createGain();
-        mute.gain.value = 0;
-        proc.onaudioprocess = onAudioProcess;
-        source.connect(proc);
-        proc.connect(mute);
-        mute.connect(audioCtx.destination);
-        audioGraph = { source, proc, mute };
+      try {
+        if (!audioCtx || audioCtx.state === "closed" || audioCtxTrackId !== track.id) {
+          teardownAudioGraph();
+          if (audioCtx && audioCtx.state !== "closed") { try { audioCtx.close(); } catch (e) {} }
+          const rate = track.getSettings ? track.getSettings().sampleRate : 0;
+          try { audioCtx = rate ? new AC({ sampleRate: rate }) : new AC(); }
+          catch (e) { audioCtx = new AC(); }
+          audioCtxTrackId = track.id;
+          audioCtx.onstatechange = () => {
+            if (!audioCtx) return;
+            if ((audioCtx.state === "suspended" || audioCtx.state === "interrupted") && (phase === "count" || phase === "rec" || phase === "idle")) {
+              const p = audioCtx.resume();
+              if (p && p.catch) p.catch(() => {});
+            }
+          };
+          const meterTrack = typeof track.clone === "function" ? track.clone() : track;
+          meterTrack.enabled = true;
+          const source = audioCtx.createMediaStreamSource(new MediaStream([meterTrack]));
+          const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+          const mute = audioCtx.createGain();
+          mute.gain.value = 0;
+          proc.onaudioprocess = onAudioProcess;
+          source.connect(proc);
+          proc.connect(mute);
+          mute.connect(audioCtx.destination);
+          audioGraph = { source, proc, mute, meterTrack };
+        }
+      } catch (e) {
+        console.warn("armAudio", e);
+        return audioCtx;
       }
-      if (audioCtx.state !== "running") audioCtx.resume().catch(() => {});
+      // resume() has to be called synchronously inside the tap, before any await.
+      if (audioCtx && audioCtx.state !== "running") {
+        const p = audioCtx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
       return audioCtx;
     }
     function teardownAudioGraph() {
       if (!audioGraph) return;
       try { audioGraph.source.disconnect(); audioGraph.proc.disconnect(); audioGraph.mute.disconnect(); } catch (e) {}
+      try { if (audioGraph.meterTrack && audioGraph.meterTrack !== heldMic) audioGraph.meterTrack.stop(); } catch (e) {}
       audioGraph.proc.onaudioprocess = null;
       audioGraph = null;
     }
@@ -1060,7 +1179,8 @@
 
     function onShutter() {
       if (phase === "idle") {
-        armAudio(); // must run synchronously inside the tap
+        setAudioSession();
+        armAudio(); // creates the context and calls resume() synchronously inside the tap
         beginCountdown();
       } else if (phase === "count") {
         cancelCountdown();
@@ -1111,63 +1231,188 @@
     async function pickVideoConfig(width, height) {
       if (typeof VideoEncoder !== "function") return null;
       const bitrate = width * height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
-      for (const codec of VIDEO_CODECS) {
-        const config = { codec, width, height, bitrate, framerate: FPS, avc: { format: "avc" } };
-        try {
-          const res = await VideoEncoder.isConfigSupported(config);
-          if (res && res.supported) return res.config || config;
-        } catch (e) {}
+      // iOS and Chromium take AVC (length-prefixed). Some WebKit builds only accept annexb.
+      const attempts = [
+        (codec) => ({ codec, width, height, bitrate, framerate: FPS, avc: { format: "avc" } }),
+        (codec) => ({ codec, width, height, bitrate, framerate: FPS, avc: { format: "annexb" }, hardwareAcceleration: "no-preference" })
+      ];
+      for (const make of attempts) {
+        for (const codec of VIDEO_CODECS) {
+          const config = make(codec);
+          try {
+            const res = await VideoEncoder.isConfigSupported(config);
+            if (res && res.supported) {
+              const src = res.config || config;
+              return {
+                codec: src.codec || config.codec,
+                width: src.width || config.width,
+                height: src.height || config.height,
+                bitrate: src.bitrate || config.bitrate,
+                framerate: src.framerate || config.framerate || FPS,
+                hardwareAcceleration: src.hardwareAcceleration || config.hardwareAcceleration,
+                avc: { format: (src.avc && src.avc.format) || config.avc.format }
+              };
+            }
+          } catch (e) {}
+        }
       }
       return null;
     }
-    async function pickAudioPlan() {
-      const track = stream && stream.getAudioTracks().find((t) => t.readyState === "live");
-      if (!track) return { kind: "none", why: "마이크가 연결되지 않았어요" };
-      if (FORCE_AUDIO === "none") return { kind: "none", why: "테스트로 끔" };
-      const rate = audioCtx ? audioCtx.sampleRate : 48000;
-      const tryEncoder = async (codec) => {
-        if (typeof AudioEncoder !== "function" || typeof AudioData !== "function" || !audioCtx) return null;
-        const config = { codec, sampleRate: rate, numberOfChannels: 1, bitrate: 128000 };
-        try {
-          const res = await AudioEncoder.isConfigSupported(config);
-          return res && res.supported ? config : null;
-        } catch (e) { return null; }
-      };
-      const mrType = recorderAudioType();
-      if (FORCE_AUDIO !== "mr" && FORCE_AUDIO !== "opus") {
-        const aac = await tryEncoder("mp4a.40.2");
-        if (aac) return { kind: "encoder", codec: "aac", label: "AAC", config: aac };
+    function annexbToAvcc(u) {
+      const starts = [];
+      for (let i = 0; i + 3 < u.length; i++) {
+        if (u[i] === 0 && u[i + 1] === 0 && u[i + 2] === 0 && u[i + 3] === 1) { starts.push([i, 4]); i += 3; }
+        else if (u[i] === 0 && u[i + 1] === 0 && u[i + 2] === 1) { starts.push([i, 3]); i += 2; }
       }
-      if (FORCE_AUDIO !== "opus" && mrType && (FORCE_AUDIO === "mr" || /mp4a|^audio\/mp4$/.test(mrType))) {
-        return { kind: "mr", mime: mrType, label: "AAC(MediaRecorder)" };
+      if (!starts.length) return u;
+      const nals = [];
+      for (let s = 0; s < starts.length; s++) {
+        const [at, sc] = starts[s];
+        const from = at + sc;
+        const to = s + 1 < starts.length ? starts[s + 1][0] : u.length;
+        if (to > from) nals.push(u.subarray(from, to));
       }
-      const opus = await tryEncoder("opus");
-      if (opus) return { kind: "encoder", codec: "opus", label: "Opus", config: opus };
-      if (mrType) return { kind: "mr", mime: mrType, label: "MediaRecorder" };
-      return { kind: "none", why: "이 브라우저에 소리 인코더가 없어요" };
+      let size = 0;
+      for (const n of nals) size += 4 + n.length;
+      const out = new Uint8Array(size);
+      let p = 0;
+      for (const n of nals) {
+        const view = new DataView(out.buffer);
+        view.setUint32(p, n.length);
+        out.set(n, p + 4);
+        p += 4 + n.length;
+      }
+      return out;
     }
-    function recorderAudioType() {
-      if (typeof MediaRecorder !== "function") return "";
-      const types = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/mp4;codecs=opus"];
-      return types.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } }) || "";
+    // iOS Safari has VideoEncoder, so the previous build muxed video with WebCodecs and then
+    // looked for AudioEncoder or an audio-only MediaRecorder. Both are missing or silent on
+    // current iPhones (audio/mp4 alone is unsupported; AudioEncoder is absent or emits 0
+    // chunks). video/mp4 MediaRecorder of the canvas plus the live mic is what actually
+    // writes AAC. Trust AudioEncoder only after isConfigSupported AND a probe chunk.
+    async function detectAudioSupport() {
+      const track = liveMic();
+      const settings = track && track.getSettings ? track.getSettings() : {};
+      const ctxRate = audioCtx && audioCtx.sampleRate ? audioCtx.sampleRate : 0;
+      const trackRate = settings.sampleRate || 0;
+      const trackChannels = settings.channelCount || 0;
+      const rate = ctxRate || trackRate || 48000;
+      const info = {
+        hasEncoder: typeof AudioEncoder === "function" && typeof AudioData === "function",
+        sampleRate: rate,
+        channels: 1,
+        trackSampleRate: trackRate,
+        trackChannels,
+        supported: false,
+        verified: false,
+        config: null,
+        note: ""
+      };
+      if (!track) { info.note = "마이크 없음"; return info; }
+      if (FORCE_AUDIO === "none") { info.note = "테스트로 끔"; return info; }
+      if (!info.hasEncoder || typeof AudioEncoder.isConfigSupported !== "function") {
+        info.note = "AudioEncoder 없음";
+        return info;
+      }
+      const config = { codec: "mp4a.40.2", sampleRate: rate, numberOfChannels: 1, bitrate: 128000 };
+      let chosen = null;
+      const res = await withTimeout(AudioEncoder.isConfigSupported(config).catch(() => null), 800);
+      if (res && res.supported) chosen = res.config || config;
+      if (chosen && chosen.sampleRate && chosen.sampleRate !== rate) chosen = null;
+      if (chosen && chosen.numberOfChannels && chosen.numberOfChannels !== 1) chosen = null;
+      if (!chosen && trackRate && trackRate !== rate) {
+        const native = { codec: "mp4a.40.2", sampleRate: trackRate, numberOfChannels: Math.min(2, trackChannels || 1), bitrate: 128000 };
+        const nativeRes = await withTimeout(AudioEncoder.isConfigSupported(native).catch(() => null), 800);
+        if (nativeRes && nativeRes.supported) info.note = `AAC는 ${trackRate}Hz만 되고 캡처는 ${rate}Hz`;
+      }
+      info.supported = !!chosen;
+      if (!chosen) {
+        info.note = info.note || `AAC 설정 불가 (${rate}Hz/1ch)`;
+        return info;
+      }
+      info.config = chosen;
+      info.sampleRate = chosen.sampleRate || rate;
+      info.verified = await probeAudioEncoder(chosen);
+      info.note = info.verified
+        ? `AAC 확인됨 (${info.sampleRate}Hz/1ch)`
+        : `AAC 조각 0 (${info.sampleRate}Hz/1ch)`;
+      return info;
+    }
+    async function probeAudioEncoder(config) {
+      let chunks = 0;
+      let enc = null;
+      try {
+        enc = new AudioEncoder({
+          output: () => { chunks++; },
+          error: () => {}
+        });
+        enc.configure(config);
+        const n = 2048;
+        const data = new Float32Array(n);
+        let ad = null;
+        try {
+          ad = new AudioData({ format: "f32", sampleRate: config.sampleRate, numberOfFrames: n, numberOfChannels: 1, timestamp: 0, data });
+        } catch (e) {
+          ad = new AudioData({ format: "f32-planar", sampleRate: config.sampleRate, numberOfFrames: n, numberOfChannels: 1, timestamp: 0, data });
+        }
+        enc.encode(ad);
+        ad.close();
+        await withTimeout(enc.flush(), 800);
+      } catch (e) {
+        chunks = 0;
+      }
+      try { if (enc) enc.close(); } catch (e) {}
+      return chunks > 0;
+    }
+    async function pickWebCodecsAudio(support) {
+      if (!support || FORCE_AUDIO === "none" || FORCE_AUDIO === "mr") return null;
+      if (support.verified && support.config && FORCE_AUDIO !== "opus") {
+        return { kind: "encoder", codec: "aac", label: "AAC", config: support.config, path: "WebCodecs", why: "" };
+      }
+      if (FORCE_AUDIO === "aac" || typeof AudioEncoder !== "function") return null;
+      const rate = support.sampleRate || 48000;
+      const config = { codec: "opus", sampleRate: rate, numberOfChannels: 1, bitrate: 128000 };
+      const res = await withTimeout(AudioEncoder.isConfigSupported(config).catch(() => null), 800);
+      if (!res || !res.supported) return null;
+      const chosen = res.config || config;
+      if (chosen.sampleRate && chosen.sampleRate !== rate) return null;
+      if (chosen.numberOfChannels && chosen.numberOfChannels !== 1) return null;
+      if (!await probeAudioEncoder(chosen)) return null;
+      support.note = (support.note ? support.note + ", " : "") + `Opus 확인됨 (${rate}Hz/1ch)`;
+      return { kind: "encoder", codec: "opus", label: "Opus", config: chosen, path: "WebCodecs", why: support.note };
     }
 
     async function prepareRecording() {
       const ratio = lockedRatio;
       const [width, height] = encodeSize(ratio);
       const prep = { ratio, width, height, mode: "webcodecs", fit: prefs.fit, mirror: prefs.mirror, quality: prefs.quality };
-      const [Mux, vConfig] = await Promise.all([muxerReady, pickVideoConfig(width, height)]);
-      if (!Mux || !vConfig || params.get("engine") === "mr") {
+      const [Mux, vConfig, support] = await Promise.all([muxerReady, pickVideoConfig(width, height), detectAudioSupport()]);
+      prep.support = support;
+      const wcAudio = await pickWebCodecsAudio(support);
+      const mime = mediaRecorderMime();
+      const canMr = !!(mime && typeof MediaRecorder === "function" && HTMLCanvasElement.prototype.captureStream);
+      const forceMr = REC_MODE === "mr" || params.get("engine") === "mr" || FORCE_AUDIO === "mr";
+      const forceWc = REC_MODE === "wc";
+      // iPhone: MediaRecorder video/mp4 is the reliable AAC path. Elsewhere, use WebCodecs
+      // when an encoder actually emits chunks (AAC, otherwise Opus); otherwise MediaRecorder.
+      const iosMr = isIOS() && !forceWc;
+      const needAudio = !!liveMic() && FORCE_AUDIO !== "none";
+      const useMr = canMr && (forceMr || !Mux || !vConfig || iosMr || (needAudio && !wcAudio && !forceWc));
+      if (useMr) {
         prep.mode = "mediarecorder";
+        prep.recorderMime = mime;
+        const mp4 = /mp4/i.test(mime);
+        prep.audio = {
+          kind: "file",
+          label: /opus/i.test(mime) ? "Opus" : (mp4 ? "AAC" : "WebM"),
+          path: "MediaRecorder",
+          why: !Mux || !vConfig ? "VideoEncoder를 쓸 수 없어요" : (support.note || (iosMr ? "iOS는 MediaRecorder로 녹화해요" : ""))
+        };
         return prep;
       }
       prep.Mux = Mux;
       prep.vConfig = vConfig;
-      prep.audio = await pickAudioPlan();
-      if (prep.audio.kind === "mr") {
-        // Start the audio recorder now so it is already running when the first video frame is taken.
-        prep.mr = startAudioRecorder(prep.audio.mime);
-      }
+      prep.audio = wcAudio || { kind: "none", label: "없음", path: "WebCodecs", why: (support && support.note) || "소리 인코더를 확인하지 못했어요" };
+      if (forceMr && !canMr) prep.audio.why = (prep.audio.why ? prep.audio.why + ". " : "") + "MediaRecorder를 쓸 수 없어 WebCodecs로 녹화해요";
       return prep;
     }
     function disposePrep(prep) {
@@ -1241,7 +1486,8 @@
         prep, canvas, ctx,
         startPerf: 0, frames: 0, framesIn: 0, dropped: 0,
         lastFrameTs: -1, lastVideoMuxTs: -1, lastAudioMuxTs: -1,
-        audioChunks: 0, audioPeak: 0, errors: [],
+        audioChunks: 0, audioBytes: 0, audioPeak: 0, errors: [],
+        micState: micStateLabel(),
         thumb: "", stopReason: ""
       };
       try {
@@ -1269,10 +1515,12 @@
       r.videoQueue = audio.kind === "mr" ? [] : null;
       if (!r.videoQueue) r.muxer = makeMuxer(prep, muxAudio);
 
+      r.annexb = !!(prep.vConfig && prep.vConfig.avc && prep.vConfig.avc.format === "annexb");
       r.vEncoder = new VideoEncoder({
         output: (chunk, meta) => {
-          const data = new Uint8Array(chunk.byteLength);
+          let data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
+          if (r.annexb) data = annexbToAvcc(data);
           const item = { data, type: chunk.type, ts: chunk.timestamp, dur: chunk.duration || Math.round(1e6 / FPS), meta };
           if (r.videoQueue) r.videoQueue.push(item);
           else addVideo(r, item);
@@ -1326,6 +1574,7 @@
       r.lastAudioMuxTs = ts;
       r.muxer.addAudioChunkRaw(c.data, c.type, ts, c.dur, c.meta);
       r.audioChunks++;
+      r.audioBytes += c.data ? c.data.byteLength : 0;
     }
 
     function scheduleCapture(r) {
@@ -1365,7 +1614,13 @@
       const enc = r.aEncoder;
       if (!enc || enc.state !== "configured" || r.stopping) return;
       const rate = r.prep.audio.config.sampleRate;
-      if (sampleRate && sampleRate !== rate) return; // context changed mid-take; never happens normally
+      if (sampleRate && sampleRate !== rate) {
+        if (!r.rateMismatch) {
+          r.rateMismatch = true;
+          r.errors.push("sampleRate " + sampleRate + " != " + rate);
+        }
+        return;
+      }
       let data = pcm;
       if (r.sampleCursor === null) {
         // First buffer: its timestamp comes from the clock shared with the video frames.
@@ -1405,15 +1660,27 @@
       if (typeof MediaRecorder !== "function" || typeof r.canvas.captureStream !== "function") {
         throw new Error("이 브라우저는 녹화를 지원하지 않아요");
       }
+      drawFrame(r.ctx, r.prep.width, r.prep.height, r.prep.fit, r.prep.mirror);
       const out = r.canvas.captureStream(FPS);
-      stream.getAudioTracks().forEach((t) => out.addTrack(t));
-      const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"];
-      const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const mic = liveMic();
+      if (mic && mic.readyState === "live") {
+        mic.enabled = true;
+        out.addTrack(mic);
+      }
+      const mime = r.prep.recorderMime || mediaRecorderMime();
+      const vBitrate = r.prep.width * r.prep.height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
+      r.mrMime = mime;
       r.mrChunks = [];
-      r.mr = new MediaRecorder(out, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+      const opts = mime ? { mimeType: mime, videoBitsPerSecond: vBitrate, audioBitsPerSecond: 128000 } : undefined;
+      try {
+        r.mr = new MediaRecorder(out, opts);
+      } catch (e) {
+        r.mr = new MediaRecorder(out, mime ? { mimeType: mime } : undefined);
+      }
       r.mr.ondataavailable = (e) => { if (e.data && e.data.size) r.mrChunks.push(e.data); };
       r.mrStopped = new Promise((resolve) => { r.mr.onstop = resolve; });
-      r.mr.start(1000);
+      try { r.mr.start(); }
+      catch (e) { r.mr.start(1000); }
       r.startPerf = performance.now();
       const loop = () => {
         if (rec !== r || r.stopping) return;
@@ -1492,10 +1759,17 @@
         fit: r.prep.fit,
         mirror: r.prep.mirror,
         audio: {
+          path: report.path || (r.prep.mode === "mediarecorder" ? "MediaRecorder" : "WebCodecs"),
           plan: report.audioLabel,
-          chunks: check.audioSamples ?? report.audioChunks,
-          sampleRate: report.sampleRate || 0,
+          chunks: typeof check.audioSamples === "number" && (check.audioSamples > 0 || !(report.audioChunks > 0))
+            ? check.audioSamples
+            : report.audioChunks,
+          bytes: report.audioBytes || 0,
+          sampleRate: report.sampleRate || (check.audioSampleRate || 0),
           peak: r.pcmSeen ? r.audioPeak : undefined,
+          mic: report.mic || r.micState || micStateLabel(),
+          mime: report.mime || "",
+          note: report.note || (r.prep.support && r.prep.support.note) || "",
           why: report.audioWhy || ""
         },
         thumb: r.thumb || makeThumb(r.canvas)
@@ -1511,11 +1785,14 @@
       if (r.aEncoder) await r.aEncoder.flush().catch((e) => r.errors.push("audio flush: " + e.message));
       try { r.vEncoder.close(); } catch (e) {}
       try { if (r.aEncoder) r.aEncoder.close(); } catch (e) {}
-      const audio = r.prep.audio;
+      const audio = r.prep.audio || { kind: "none", label: "없음", why: "" };
       const report = {
-        width: r.prep.width, height: r.prep.height, frames: 0, audioChunks: 0,
+        width: r.prep.width, height: r.prep.height, frames: 0, audioChunks: 0, audioBytes: 0,
         audioLabel: audio.label || "없음", audioWhy: audio.why || "",
-        sampleRate: audio.config ? audio.config.sampleRate : 0
+        sampleRate: audio.config ? audio.config.sampleRate : 0,
+        path: "WebCodecs",
+        mic: r.micState || micStateLabel(),
+        note: (r.prep.support && r.prep.support.note) || ""
       };
       if (audio.kind === "mr") {
         const blob = await r.prep.mr.stop();
@@ -1544,6 +1821,12 @@
       r.muxer.finalize();
       report.frames = r.frames;
       report.audioChunks = r.audioChunks;
+      report.audioBytes = r.audioBytes || 0;
+      if (r.micState === "live" && !r.audioChunks) {
+        report.audioWhy = report.audioWhy || (audio.kind === "encoder"
+          ? "정지 시점에 WebCodecs 오디오 조각이 0개예요"
+          : "정지 시점에 오디오 조각이 0개예요");
+      }
       const buf = r.muxer.target.buffer;
       return { blob: new Blob([buf], { type: "video/mp4" }), report };
     }
@@ -1551,11 +1834,48 @@
     async function finishMediaRecorder(r, wallMs) {
       if (r.mr.state !== "inactive") r.mr.stop();
       await r.mrStopped;
-      const type = r.mr.mimeType || "video/mp4";
-      const hasAudio = stream.getAudioTracks().length > 0;
+      const type = r.mr.mimeType || r.mrMime || "video/mp4";
+      const blob = new Blob(r.mrChunks, { type });
+      const mic = r.micState || micStateLabel();
+      let audioSamples = 0;
+      let audioBytes = 0;
+      let sampleRate = 0;
+      let audioWhy = mic === "none" || mic === "ended" ? "마이크 " + mic : "";
+      if (/mp4/i.test(type)) {
+        const buf = await blob.arrayBuffer();
+        try {
+          const info = inspectMp4(buf);
+          const a = info.tracks.find((t) => t.handler === "soun");
+          if (!a) audioWhy = audioWhy || "MP4에 소리 트랙이 없어요";
+          else audioSamples = a.samples || 0;
+        } catch (e) {}
+        try {
+          const track = parseAudioMp4(buf);
+          if (track.frames.length) {
+            audioSamples = track.frames.length;
+            audioBytes = track.frames.reduce((n, f) => n + (f.data ? f.data.byteLength : 0), 0);
+            sampleRate = track.sampleRate || 0;
+          }
+        } catch (e) {
+          if (!audioSamples) audioWhy = audioWhy || ("소리 트랙을 읽지 못했어요" + (e && e.message ? ": " + e.message : ""));
+        }
+        if (!audioSamples) audioWhy = audioWhy || "정지 시점에 오디오 조각이 0개예요";
+        else if (mic === "live") audioWhy = "";
+        if (!audioBytes && audioSamples) audioBytes = blob.size;
+      } else if (mic === "live") {
+        // webm: sample tables are not MP4. Count the recorder's chunks and the file size.
+        audioSamples = r.mrChunks.length || (blob.size > 2048 ? 1 : 0);
+        audioBytes = blob.size;
+      }
       return {
-        blob: new Blob(r.mrChunks, { type }),
-        report: { width: r.prep.width, height: r.prep.height, frames: 0, audioChunks: hasAudio ? -1 : 0, audioLabel: "MediaRecorder", audioWhy: hasAudio ? "" : "마이크 없음" }
+        blob,
+        report: {
+          width: r.prep.width, height: r.prep.height, frames: 0,
+          audioChunks: audioSamples, audioBytes,
+          audioLabel: /opus/i.test(type) ? "Opus" : /mp4a|aac/i.test(type) ? "AAC" : (/mp4/i.test(type) ? "AAC" : ((r.prep.audio && r.prep.audio.label) || "오디오")),
+          audioWhy, sampleRate, path: "MediaRecorder", mic, mime: type,
+          note: (r.prep.support && r.prep.support.note) || ""
+        }
       };
     }
 
@@ -1616,9 +1936,12 @@
       try { info = inspectMp4(await blob.arrayBuffer()); } catch (e) { return { ok: false, why: "MP4 구조를 읽지 못했어요" }; }
       const v = info.tracks.find((t) => t.handler === "vide");
       const a = info.tracks.find((t) => t.handler === "soun");
-      if ((!v || !v.samples) && info.fragmented && v) return { ok: true }; // MediaRecorder fallback writes fragments
+      const audioSamples = a ? a.samples : 0;
+      if ((!v || !v.samples) && info.fragmented && v) {
+        return { ok: true, videoSamples: v.samples || 0, audioSamples, durationSec: info.durationSec, width: v.width, height: v.height };
+      }
       if (!v || !v.samples) return { ok: false, why: "영상 프레임이 0개예요" };
-      return { ok: true, videoSamples: v.samples, audioSamples: a ? a.samples : 0, durationSec: info.durationSec, width: v.width, height: v.height };
+      return { ok: true, videoSamples: v.samples, audioSamples, durationSec: info.durationSec, width: v.width, height: v.height };
     }
 
     // ---------- reading the MediaRecorder audio file (fallback path) ----------
@@ -1870,14 +2193,23 @@
     function audioVerdict(item) {
       const a = item.audio;
       if (!a) return { cls: "unknown", text: "이전 버전에서 찍은 영상이라 소리 정보가 없어요. 재생해서 확인해 주세요." };
-      if (a.chunks === -1) return { cls: "unknown", text: "보조 녹화 방식이라 소리 조각 수를 셀 수 없어요. 재생해서 확인해 주세요." };
+      const path = a.path === "MediaRecorder" && a.mime && !/mp4/i.test(a.mime) ? `${a.path} (${a.mime})` : (a.path || "");
+      const diag = [
+        path && `경로 ${path}`,
+        a.mic && `마이크 ${a.mic}`,
+        a.chunks === undefined || a.chunks === null ? "" : `오디오 조각 ${a.chunks}개`,
+        a.bytes === undefined || a.bytes === null ? "" : `${a.bytes}B`,
+        a.note || ""
+      ].filter(Boolean).join(" · ");
+      const head = diag ? diag + ". " : "";
+      if (a.chunks === -1) return { cls: "unknown", text: head + "이 컨테이너는 소리 조각 수를 세지 못해요. 재생해서 확인해 주세요." };
       if (!a.chunks) {
-        return { cls: "bad", text: `소리가 담기지 않았어요 (오디오 조각 0개). ${a.why ? a.why + ". " : ""}마이크 권한을 확인하고, 카메라를 다시 켠 뒤 찍어 주세요.` };
+        return { cls: "bad", text: head + `소리가 담기지 않았어요.${a.why ? " " + a.why + "." : ""} 마이크 권한을 확인하고, 카메라를 다시 켠 뒤 찍어 주세요.` };
       }
       const rate = a.sampleRate ? ` ${(a.sampleRate / 1000).toFixed(1).replace(/\.0$/, "")}kHz` : "";
-      const quiet = a.peak !== undefined && a.peak < 0.003;
-      if (quiet) return { cls: "bad", text: `소리 트랙은 있지만 거의 무음이에요 (${a.plan}${rate}, 오디오 조각 ${a.chunks}개). 마이크가 가려져 있지 않은지 확인해 주세요.` };
-      return { cls: "", text: `마이크 OK. 소리 녹음됨 (${a.plan}${rate}, 오디오 조각 ${a.chunks}개).` };
+      const quiet = a.path !== "MediaRecorder" && a.peak !== undefined && a.peak < 0.003;
+      if (quiet) return { cls: "bad", text: head + `소리 트랙은 있지만 거의 무음이에요 (${a.plan || ""}${rate}). 마이크가 가려져 있지 않은지 확인해 주세요.` };
+      return { cls: "", text: head + `소리 녹음됨 (${a.plan || "오디오"}${rate}).` };
     }
 
     // ---------- review sheet ----------
@@ -2017,7 +2349,7 @@
       layout();
       if (stream) {
         setPhase("busy");
-        const ok = await openCamera(); // re-request with audio so the mic track survives
+        const ok = await openCamera(); // new video track only; the mic track stays live
         if (ok) toast(prefs.quality === "4k" ? "4K로 촬영해 1080p 파일로 저장해요." : "HD(720p)로 저장해요.", false, 2200);
       }
     };
@@ -2069,7 +2401,13 @@
     refreshCount();
     updateTech();
     setPhase("off");
-    window.__selfcam = { get phase() { return phase; }, get last() { return window.__lastTake; }, inspectMp4, parseAudioMp4 };
+    window.__selfcam = {
+      get phase() { return phase; },
+      get last() { return window.__lastTake; },
+      get micId() { const t = liveMic(); return t ? t.id : ""; },
+      get micState() { return micStateLabel(); },
+      inspectMp4, parseAudioMp4
+    };
   </script>
 </body>
 </html>
