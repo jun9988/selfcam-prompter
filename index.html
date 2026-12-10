@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>셀프캠 프롬프터 (4K/HD)</title>
+  <style>
+    :root {
+      --bg: #08080A;
+      --panel: rgba(18, 18, 22, 0.88);
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #FFFFFF;
+      --muted: #A1A1AA;
+      --accent: #FF3B5C;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+      overflow: hidden;
+    }
+
+    .wrap {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+    }
+
+    /* Aspect ratio container */
+    .cam-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #111;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cam-stage.r-9-16 {
+      aspect-ratio: 9 / 16;
+      height: 100%;
+      width: auto;
+      max-width: 100%;
+    }
+    .cam-stage.r-16-9 {
+      aspect-ratio: 16 / 9;
+      width: 100%;
+      height: auto;
+      max-height: 100%;
+    }
+
+    video#preview {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+    video#preview.mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* Script Overlay on top of Selfie Cam */
+    .prompter-overlay {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 11%;
+      height: 46%;
+      padding: 12px 18px;
+      background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.34) 75%, rgba(0,0,0,0) 100%);
+      overflow-y: auto;
+      scrollbar-width: none;
+      z-index: 5;
+      pointer-events: auto;
+    }
+    .prompter-overlay::-webkit-scrollbar { display: none; }
+    .prompter-text {
+      color: #FFFFFF;
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1.5;
+      text-align: center;
+      white-space: pre-wrap;
+      word-break: keep-all;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+      padding-bottom: 40vh;
+    }
+
+    /* Top HUD */
+    .top-bar {
+      position: absolute;
+      top: max(10px, env(safe-area-inset-top));
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      z-index: 15;
+    }
+    .pill-group {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .chip {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .rec-badge {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      background: rgba(220, 38, 38, 0.9);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .rec-badge.on { display: inline-flex; }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #FFF;
+      animation: blink 1s infinite;
+    }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+
+    /* Bottom Controls */
+    .bottom-bar {
+      position: absolute;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      left: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 15;
+    }
+    .script-input-box {
+      display: flex;
+      gap: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 10px;
+      backdrop-filter: blur(10px);
+    }
+    .script-input-box textarea {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #FFF;
+      font-size: 14px;
+      line-height: 1.4;
+      resize: none;
+      height: 44px;
+      outline: none;
+      font-family: inherit;
+    }
+    .action-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 8px 12px;
+      backdrop-filter: blur(10px);
+    }
+    .rec-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid #FFF;
+      background: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.1s, border-radius 0.15s;
+    }
+    .rec-btn.recording {
+      border-radius: 12px;
+      transform: scale(0.85);
+      background: #DC2626;
+    }
+    .ctrl-col {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+    }
+    .ctrl-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .mini-btn {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid var(--border);
+      color: #FFF;
+      padding: 5px 9px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    input[type="range"] {
+      width: 82px;
+      accent-color: var(--accent);
+    }
+
+    /* Camera Start / Permission Overlay */
+    .start-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 8, 10, 0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 30;
+      gap: 12px;
+    }
+    .start-overlay.hidden { display: none; }
+    .start-btn {
+      background: var(--accent);
+      color: #FFF;
+      border: none;
+      padding: 14px 26px;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .err-msg {
+      font-size: 12.5px;
+      color: #FCA5A5;
+      max-width: 340px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="cam-stage r-9-16" id="camStage">
+      <video id="preview" class="mirrored" playsinline muted autoplay></video>
+
+      <div class="prompter-overlay" id="prompterOverlay">
+        <div class="prompter-text" id="prompterText"></div>
+      </div>
+
+      <div class="top-bar">
+        <div class="pill-group">
+          <button class="chip" id="btnRatio" onclick="cycleRatio()">비율: 자동 (9:16)</button>
+          <button class="chip" id="btnQuality" onclick="toggleQuality()">화질: 4K</button>
+          <button class="chip active" id="btnMirror" onclick="toggleMirror()">좌우반전 ON</button>
+        </div>
+        <div class="rec-badge" id="recBadge"><span class="dot"></span><span id="recTime">00:00</span></div>
+      </div>
+
+      <div class="bottom-bar">
+        <div class="script-input-box">
+          <textarea id="scriptInput" placeholder="여기에 대본을 입력하면 위 셀프캠 화면에 바로 뜹니다..." oninput="syncScript()"></textarea>
+        </div>
+        <div class="action-row">
+          <div class="ctrl-col">
+            <div class="ctrl-row">
+              <button class="mini-btn" id="btnScroll" onclick="toggleAutoScroll()">▶ 대본 스크롤</button>
+              <button class="mini-btn" onclick="resetScroll()">⏮ 처음</button>
+              <span style="font-size:11px; color:#A1A1AA;">속도</span>
+              <input type="range" id="speedRange" min="0.5" max="4.0" step="0.1" value="1.6" />
+            </div>
+            <div class="ctrl-row">
+              <span style="font-size:11px; color:#A1A1AA;">글자</span>
+              <input type="range" id="sizeRange" min="16" max="42" step="2" value="24" oninput="syncFont()" />
+              <span id="resInfo" style="font-size:11px; color:#A1A1AA;">대기 중</span>
+            </div>
+          </div>
+          <button class="rec-btn" id="recBtn" onclick="toggleRecord()" title="녹화 시작/중지"></button>
+        </div>
+      </div>
+
+      <div class="start-overlay" id="startOverlay">
+        <div style="font-size:40px;">🎥</div>
+        <h2 style="margin:0; font-size:20px;">셀프캠 프롬프터</h2>
+        <p style="margin:0; font-size:13.5px; color:#A1A1AA; max-width:300px; line-height:1.5;">
+          카메라·마이크 권한을 허용하면<br>내 얼굴 위에 대본이 바로 뜹니다.
+        </p>
+        <button class="start-btn" onclick="startCamera()">카메라 켜기 (4K/HD)</button>
+        <div class="err-msg" id="errMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const preview = document.getElementById("preview");
+    const scriptInput = document.getElementById("scriptInput");
+    const prompterText = document.getElementById("prompterText");
+    const prompterOverlay = document.getElementById("prompterOverlay");
+
+    let stream = null;
+    let recorder = null;
+    let chunks = [];
+    let isRecording = false;
+    let isMirrored = true;
+    let quality = "4k"; // 4k | hd
+    let ratioMode = "auto"; // auto | 9-16 | 16-9
+
+    let isScrolling = false;
+    let rafId = null;
+    let lastTs = 0;
+    let recSec = 0;
+    let recIv = null;
+
+    // Default sample script
+    const saved = localStorage.getItem("cam_tp_script");
+    scriptInput.value = saved || "안녕하세요!\n여기에 대본을 입력하면\n내 얼굴 화면 위에 대본이 바로 뜹니다.\n\n녹화 버튼을 누르고\n대본 스크롤을 켜서 촬영해 보세요!";
+    syncScript();
+
+    function syncScript() {
+      prompterText.textContent = scriptInput.value;
+      localStorage.setItem("cam_tp_script", scriptInput.value);
+    }
+
+    function syncFont() {
+      prompterText.style.fontSize = document.getElementById("sizeRange").value + "px";
+    }
+
+    function applyRatio() {
+      const stage = document.getElementById("camStage");
+      const btn = document.getElementById("btnRatio");
+      const isLand = window.innerWidth > window.innerHeight;
+      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
+      stage.classList.remove("r-9-16", "r-16-9");
+      stage.classList.add("r-" + eff);
+      const label = ratioMode === "auto" ? `자동 (${eff === "9-16" ? "9:16" : "16:9"})` : (eff === "9-16" ? "9:16 세로" : "16:9 가로");
+      btn.textContent = "비율: " + label;
+    }
+
+    function cycleRatio() {
+      const order = ["auto", "9-16", "16-9"];
+      ratioMode = order[(order.indexOf(ratioMode) + 1) % order.length];
+      applyRatio();
+      if (stream) startCamera();
+    }
+
+    function toggleMirror() {
+      isMirrored = !isMirrored;
+      preview.classList.toggle("mirrored", isMirrored);
+      const btn = document.getElementById("btnMirror");
+      btn.textContent = "좌우반전 " + (isMirrored ? "ON" : "OFF");
+      btn.classList.toggle("active", isMirrored);
+    }
+
+    function toggleQuality() {
+      quality = quality === "4k" ? "hd" : "4k";
+      document.getElementById("btnQuality").textContent = "화질: " + (quality === "4k" ? "4K" : "HD");
+      if (stream) startCamera();
+    }
+
+    async function startCamera() {
+      const errEl = document.getElementById("errMsg");
+      errEl.textContent = "";
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+      }
+      const isLand = window.innerWidth > window.innerHeight;
+      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
+      const w = quality === "4k" ? 3840 : 1920;
+      const h = quality === "4k" ? 2160 : 1080;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: eff === "16-9" ? w : h },
+            height: { ideal: eff === "16-9" ? h : w },
+            frameRate: { ideal: 30, max: 60 }
+          },
+          audio: true
+        });
+        preview.srcObject = stream;
+        await preview.play();
+        document.getElementById("startOverlay").classList.add("hidden");
+        const track = stream.getVideoTracks()[0];
+        const s = track.getSettings();
+        document.getElementById("resInfo").textContent = `${s.width || "?"}×${s.height || "?"}`;
+      } catch (e) {
+        errEl.textContent = "카메라를 열 수 없어요: " + (e.message || e.name) + "\n(사파리 HTTPS 주소에서 열어야 카메라 권한이 허용됩니다)";
+      }
+    }
+
+    function toggleAutoScroll() {
+      isScrolling = !isScrolling;
+      const btn = document.getElementById("btnScroll");
+      btn.textContent = isScrolling ? "⏸ 스크롤 중지" : "▶ 대본 스크롤";
+      btn.classList.toggle("active", isScrolling);
+      if (isScrolling) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(tickScroll);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    }
+
+    function resetScroll() {
+      isScrolling = false;
+      document.getElementById("btnScroll").textContent = "▶ 대본 스크롤";
+      document.getElementById("btnScroll").classList.remove("active");
+      if (rafId) cancelAnimationFrame(rafId);
+      prompterOverlay.scrollTop = 0;
+    }
+
+    function tickScroll(now) {
+      if (!isScrolling) return;
+      const dt = (now - lastTs) / 1000;
+      lastTs = now;
+      const spd = parseFloat(document.getElementById("speedRange").value);
+      prompterOverlay.scrollTop += dt * 34 * spd;
+      rafId = requestAnimationFrame(tickScroll);
+    }
+
+    function toggleRecord() {
+      if (!stream) {
+        startCamera();
+        return;
+      }
+      if (!isRecording) startRecord();
+      else stopRecord();
+    }
+
+    function startRecord() {
+      chunks = [];
+      const opts = { videoBitsPerSecond: quality === "4k" ? 28000000 : 12000000 };
+      const types = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+      for (const t of types) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) {
+          opts.mimeType = t;
+          break;
+        }
+      }
+      recorder = new MediaRecorder(stream, opts);
+      recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = saveVideo;
+      recorder.start(1000);
+
+      isRecording = true;
+      document.getElementById("recBtn").classList.add("recording");
+      document.getElementById("recBadge").classList.add("on");
+      recSec = 0;
+      document.getElementById("recTime").textContent = "00:00";
+      recIv = setInterval(() => {
+        recSec += 1;
+        const m = String(Math.floor(recSec / 60)).padStart(2, "0");
+        const s = String(recSec % 60).padStart(2, "0");
+        document.getElementById("recTime").textContent = `${m}:${s}`;
+      }, 1000);
+    }
+
+    function stopRecord() {
+      isRecording = false;
+      document.getElementById("recBtn").classList.remove("recording");
+      document.getElementById("recBadge").classList.remove("on");
+      if (recIv) clearInterval(recIv);
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+    }
+
+    function saveVideo() {
+      const mime = (recorder && recorder.mimeType) || "video/mp4";
+      const ext = mime.includes("webm") ? "webm" : "mp4";
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `selfcam_${Date.now()}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    window.addEventListener("resize", applyRatio);
+    window.addEventListener("orientationchange", applyRatio);
+    applyRatio();
+  </script>
+</body>
+</html>
