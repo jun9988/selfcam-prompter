@@ -1,1612 +1,2111 @@
 <!doctype html>
 <html lang="ko">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>셀프캠 프롬프터 (HD/4K)</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10161C">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="프롬프터">
+  <title>셀프캠 프롬프터</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%2310161C' width='16' height='16'/%3E%3Crect fill='%23F5F8FA' x='2' y='4' width='12' height='5'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #09090C;
-      --surface: #141418;
-      --surface-2: #1E1E24;
-      --panel: rgba(18, 18, 22, 0.86);
-      --border: rgba(255, 255, 255, 0.14);
-      --text: #FFFFFF;
-      --muted: #A1A1AA;
-      --accent: #FF3B5C;
-      --green: #22C55E;
+      --paper: #E6EDF1;
+      --ink: #1A232C;
+      --glass: rgba(245, 248, 250, 0.88);
+      --glass-solid: #F5F8FA;
+      --void: #10161C;
+      --metal: #3E4C5A;
+      --tally: #E2A12B;
+      --danger: #8E2F2A;
+      --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
-      overflow-x: hidden;
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.45;
     }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { opacity: 0.38; cursor: default; }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    button:focus:not(:focus-visible), textarea:focus:not(:focus-visible) { outline: none; }
 
-    .cam-section {
+    .lens {
       position: relative;
-      width: 100%;
-      height: 86dvh;
-      min-height: 520px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #000;
-      overflow: hidden;
+      height: 100svh;
+      height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: var(--void);
+      overscroll-behavior: none;
     }
-    .cam-stage {
+    .stage {
       position: relative;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #0B0B0E;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .cam-stage.r-9-16 {
-      aspect-ratio: 9 / 16;
-      height: 100%;
-      width: auto;
+      z-index: 1;
+      background: var(--void);
       max-width: 100%;
-    }
-    .cam-stage.r-16-9 {
-      aspect-ratio: 16 / 9;
-      width: 100%;
-      height: auto;
       max-height: 100%;
+      overflow: hidden;
     }
-
-    video#preview {
+    .stage.p {
+      width: min(100%, calc(100dvh * 9 / 16));
+      aspect-ratio: 9 / 16;
+    }
+    .stage.l {
+      width: min(100%, calc(100dvh * 16 / 9));
+      aspect-ratio: 16 / 9;
+    }
+    #preview {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: contain;
-      background: #000;
+      background: var(--void);
     }
-    video#preview.fill-cover { object-fit: cover; }
-    video#preview.mirrored { transform: scaleX(-1); }
+    #preview.cover { object-fit: cover; }
+    #preview.mirror { transform: scaleX(-1); }
 
-    .prompter-overlay {
+    .hud {
       position: absolute;
-      left: 0;
-      right: 0;
-      top: 11%;
-      height: 44%;
-      padding: 12px 18px;
-      background: linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.34) 75%, rgba(0,0,0,0) 100%);
-      overflow-y: auto;
-      scrollbar-width: none;
-      z-index: 5;
-      pointer-events: auto;
-    }
-    .prompter-overlay::-webkit-scrollbar { display: none; }
-    .prompter-text {
-      color: #FFFFFF;
-      font-size: 24px;
-      font-weight: 700;
-      line-height: 1.5;
-      text-align: center;
-      white-space: pre-wrap;
-      word-break: keep-all;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
-      padding-bottom: 36vh;
-    }
-
-    .top-bar {
-      position: absolute;
-      top: max(10px, env(safe-area-inset-top));
-      left: 10px;
-      right: 10px;
+      inset: 0;
+      z-index: 2;
       display: flex;
+      flex-direction: column;
       justify-content: space-between;
-      align-items: flex-start;
-      gap: 6px;
-      z-index: 15;
+      gap: 8px;
+      padding:
+        max(8px, env(safe-area-inset-top))
+        8px
+        max(10px, env(safe-area-inset-bottom));
+      pointer-events: none;
     }
-    .pill-group {
+    .hud > * { pointer-events: auto; }
+
+    .rail, .dock {
+      background: var(--glass);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      border-radius: 8px;
+    }
+    .rail {
       display: flex;
-      gap: 5px;
-      align-items: center;
       flex-wrap: wrap;
-    }
-    .chip {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 6px 9px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-    }
-    .chip.active {
-      background: var(--accent);
-      border-color: var(--accent);
-    }
-    .rec-badge {
-      display: none;
       align-items: center;
-      gap: 5px;
-      background: rgba(220, 38, 38, 0.92);
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 700;
-      flex-shrink: 0;
+      gap: 2px;
+      padding: 4px;
     }
-    .rec-badge.on { display: inline-flex; }
-    .dot {
+    .rail button, .dock button.text {
+      border: 0;
+      background: transparent;
+      border-radius: 5px;
+      padding: 7px 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      touch-action: manipulation;
+    }
+    .rail button:active, .dock button.text:active { background: rgba(26, 35, 44, 0.08); }
+    #btnLibrary { margin-left: auto; }
+    .tally {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .tally[hidden] { display: none; }
+    .tally span {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #FFF;
-      animation: blink 1s infinite;
+      background: var(--tally);
     }
-    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
 
-    .cam-controls {
+    .stage > .visor {
       position: absolute;
-      bottom: 10px;
-      left: 10px;
-      right: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 9px 12px;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 36%;
+      overflow: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      background: var(--glass);
+      -webkit-backdrop-filter: blur(10px);
       backdrop-filter: blur(10px);
-      z-index: 15;
+      border-bottom: 1px solid rgba(26, 35, 44, 0.14);
+      user-select: none;
     }
-    .rec-btn {
-      width: 54px;
-      height: 54px;
-      border-radius: 50%;
-      border: 3px solid #FFF;
-      background: var(--accent);
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: transform 0.1s, border-radius 0.15s;
-    }
-    .rec-btn.recording {
-      border-radius: 12px;
-      transform: scale(0.86);
-      background: #DC2626;
-    }
-    .ctrl-col {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      flex: 1;
-      min-width: 0;
-    }
-    .ctrl-row {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .mini-btn {
-      background: rgba(255,255,255,0.12);
-      border: 1px solid var(--border);
-      color: #FFF;
-      padding: 5px 9px;
-      border-radius: 8px;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .mini-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-    }
-    input[type="range"] {
-      width: 82px;
-      accent-color: var(--accent);
-    }
-
-    .scroll-hint {
-      text-align: center;
-      padding: 10px 14px;
-      font-size: 12.5px;
-      color: var(--muted);
-      background: var(--surface);
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-      cursor: pointer;
-    }
-
-    .editor-section {
-      max-width: 720px;
-      margin: 0 auto;
-      padding: 16px 14px calc(28px + env(safe-area-inset-bottom));
-    }
-    .editor-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 10px;
-    }
-    .editor-title {
-      font-size: 16px;
-      font-weight: 700;
+    .visor-text {
       margin: 0;
+      padding: 16px 18px 70%;
+      text-align: center;
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.45;
+      word-break: keep-all;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
     }
-    .big-textarea {
-      width: 100%;
-      min-height: 300px;
-      padding: 16px;
-      border-radius: 16px;
-      border: 1.5px solid var(--border);
-      background: var(--surface);
-      color: #FFF;
-      font-size: 16px;
-      line-height: 1.65;
-      font-family: inherit;
-      resize: vertical;
-      outline: none;
-    }
-    .big-textarea:focus { border-color: var(--accent); }
-    .editor-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 10px;
-      font-size: 12px;
-      color: var(--muted);
-    }
+    .spacer { display: none; }
 
-    .start-overlay {
+    .dock { padding: 8px 8px 10px; }
+    .dock-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+    }
+    .slider {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 140px;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--metal);
+    }
+    .slider input { flex: 1; min-width: 0; accent-color: var(--ink); }
+    .slider b {
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      min-width: 1.6em;
+    }
+    .dock-rec { display: flex; justify-content: center; padding-top: 6px; }
+    .shutter {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      border: 3px solid var(--glass-solid);
+      background: var(--ink);
+      padding: 0;
+      touch-action: manipulation;
+      transition: width 160ms ease, height 160ms ease, border-radius 160ms ease, background 160ms ease;
+    }
+    .shutter[data-state="rec"] {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: var(--tally);
+      border-color: var(--tally);
+    }
+    .shutter[data-state="busy"] { opacity: 0.45; }
+
+    .gate {
       position: absolute;
       inset: 0;
-      background: rgba(8, 8, 10, 0.92);
+      z-index: 7;
       display: flex;
       flex-direction: column;
-      align-items: center;
       justify-content: center;
-      text-align: center;
-      padding: 24px;
-      z-index: 30;
-      gap: 12px;
+      gap: 16px;
+      padding: 22px;
+      background: var(--void);
     }
-    .start-overlay.hidden { display: none; }
-    .start-btn {
-      background: var(--accent);
-      color: #FFF;
-      border: none;
-      padding: 14px 26px;
-      border-radius: 14px;
-      font-size: 16px;
+    .lens:has(#gate:not([hidden])) .hud { visibility: hidden; }
+    .gate[hidden] { display: none; }
+    .gate .visor {
+      position: static;
+      height: auto;
+      max-height: 46%;
+      overflow: auto;
+      background: var(--glass);
+      border-bottom: 0;
+    }
+    .gate .visor-text { padding-bottom: 18px; font-size: 26px; }
+    .start {
+      align-self: center;
+      border: 0;
+      background: var(--glass-solid);
+      color: var(--ink);
+      border-radius: 4px;
+      padding: 14px 18px;
       font-weight: 700;
-      cursor: pointer;
+      font-size: 16px;
     }
-    .err-msg {
-      font-size: 12.5px;
-      color: #FCA5A5;
-      max-width: 340px;
-      line-height: 1.5;
+    .err, .live-err {
+      margin: 0;
+      text-align: center;
+      color: #F0C9C4;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+    .live-err {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 8;
+      background: var(--glass-solid);
+      color: var(--danger);
+      padding: 12px 14px;
+      border-radius: 8px;
+      text-align: left;
+    }
+    .live-err[hidden] { display: none; }
+
+    .count {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+    }
+    .count[hidden] { display: none; }
+    .count b {
+      font-size: 128px;
+      font-weight: 700;
+      line-height: 0.8;
+      color: var(--glass-solid);
+      text-shadow: 0 10px 28px rgba(16, 22, 28, 0.45);
+      font-variant-numeric: tabular-nums;
     }
 
-    .review-modal {
+    .busy {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 8;
+      margin: 0;
+      background: var(--glass-solid);
+      color: var(--ink);
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .busy[hidden] { display: none; }
+
+    .script {
+      max-width: 40rem;
+      margin: 0 auto;
+      padding: 22px 18px calc(32px + env(safe-area-inset-bottom));
+    }
+    .script h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .script textarea {
+      display: block;
+      width: 100%;
+      min-height: 42vh;
+      margin: 0;
+      padding: 0 0 0 10px;
+      border: 0;
+      border-left: 2px solid transparent;
+      resize: vertical;
+      background: transparent;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.55;
+      word-break: keep-all;
+    }
+    .script textarea:focus { border-left-color: var(--ink); }
+    .script textarea::placeholder { color: #6A7886; font-weight: 400; }
+    .script-foot {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+      color: var(--metal);
+      font-size: 13px;
+    }
+
+    .sheet {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.88);
-      display: none;
-      flex-direction: column;
-      align-items: center;
+      z-index: 8;
+      display: flex;
+      align-items: flex-end;
       justify-content: center;
-      padding: 18px;
-      z-index: 50;
+      background: rgba(16, 22, 28, 0.46);
+    }
+    .sheet[hidden] { display: none; }
+    .sheet-card {
+      width: min(100%, 34rem);
+      max-height: min(92dvh, 860px);
+      overflow: auto;
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 16px 16px 0 0;
+      padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    .sheet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
       gap: 12px;
     }
-    .review-modal.open { display: flex; }
-    .review-box {
-      width: 100%;
-      max-width: 420px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 16px;
+    .sheet-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+    .facts {
       display: flex;
-      flex-direction: column;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin: 8px 0 12px;
+      color: var(--metal);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
     }
     .review-video {
       width: 100%;
-      max-height: 55dvh;
-      border-radius: 12px;
-      background: #000;
+      max-height: 48dvh;
+      background: var(--void);
+      border-radius: 4px;
     }
-    .review-actions {
-      display: flex;
-      gap: 8px;
-    }
-    .btn-save {
-      flex: 1;
-      padding: 13px;
-      border-radius: 12px;
-      border: none;
-      background: var(--accent);
-      color: #FFF;
-      font-size: 14.5px;
-      font-weight: 700;
-      cursor: pointer;
-      text-align: center;
-      text-decoration: none;
-    }
-    .btn-discard {
-      padding: 13px 16px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .busy-pill {
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      background: rgba(18, 18, 22, 0.94);
-      border: 1px solid var(--border);
-      color: #FFF;
-      padding: 14px 22px;
-      border-radius: 14px;
-      font-size: 14px;
-      font-weight: 600;
-      z-index: 60;
-      display: none;
-    }
-    .busy-pill.on { display: block; }
-
-    .countdown-overlay {
-      position: absolute;
-      inset: 0;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      background: rgba(0, 0, 0, 0.35);
-      z-index: 25;
-      pointer-events: none;
-    }
-    .countdown-overlay.on { display: flex; }
-    .countdown-num {
-      font-size: 96px;
-      font-weight: 800;
-      color: #FFF;
-      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
-      animation: popIn 0.85s ease-out;
-    }
-    @keyframes popIn {
-      0% { transform: scale(1.45); opacity: 0.25; }
-      30% { transform: scale(1); opacity: 1; }
-      100% { transform: scale(0.95); opacity: 0.85; }
-    }
-    .rec-btn.counting {
-      background: #F59E0B;
-      color: #FFF;
-      font-size: 18px;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .library-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-height: 58dvh;
-      overflow-y: auto;
-    }
-    .lib-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 12px;
-    }
-    .lib-info {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-      min-width: 0;
-      flex: 1;
-    }
-    .lib-title {
+    .status {
+      min-height: 1.3em;
+      margin: 10px 0;
       font-size: 13.5px;
-      font-weight: 700;
-      color: var(--text);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      font-weight: 500;
     }
-    .lib-sub {
-      font-size: 11.5px;
-      color: var(--muted);
+    .audio-report {
+      margin: 8px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--metal);
     }
-    .lib-btns {
-      display: flex;
+    .audio-report.warn, .status.warn { color: var(--danger); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .actions button, .linkish {
+      border: 0;
+      background: transparent;
+      border-radius: 4px;
+      padding: 10px 12px;
+      font-weight: 600;
+      font-size: 14.5px;
+    }
+    .actions button.primary, .primary {
+      background: var(--ink);
+      color: var(--glass-solid);
+    }
+    .actions button.danger, .danger { color: var(--danger); }
+    .note { margin: 4px 0 8px; color: var(--metal); font-size: 13px; }
+    .lib-row {
+      display: grid;
+      grid-template-columns: 1fr;
       gap: 6px;
-      flex-shrink: 0;
+      padding: 12px 0;
+      border-top: 1px solid rgba(26, 35, 44, 0.14);
     }
-    .save-status {
-      font-size: 12px;
-      color: #86EFAC;
-      text-align: center;
-      min-height: 16px;
+    .lib-row strong { font-size: 15px; font-weight: 600; }
+    .lib-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .empty {
+      padding: 28px 0 12px;
+      color: var(--metal);
+      font-size: 15px;
+      line-height: 1.5;
+    }
+
+    @media (max-height: 520px) {
+      .stage > .visor { height: 32%; }
+      .shutter { width: 54px; height: 54px; }
+      .shutter[data-state="rec"] { width: 40px; height: 40px; }
+      .count b { font-size: 96px; }
+      .visor-text { font-size: 22px; padding-top: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .shutter { transition: none; }
+      .count b { text-shadow: none; }
     }
   </style>
 </head>
 <body>
-  <section class="cam-section">
-    <div class="cam-stage r-9-16" id="camStage">
-      <video id="preview" class="mirrored" playsinline muted autoplay></video>
-
-      <div class="prompter-overlay" id="prompterOverlay">
-        <div class="prompter-text" id="prompterText"></div>
+  <section class="lens">
+    <div class="stage p" id="stage">
+      <video id="preview" playsinline webkit-playsinline muted autoplay></video>
+      <div class="visor" id="visor">
+        <p class="visor-text" id="prompterText"></p>
       </div>
-
-      <div class="top-bar">
-        <div class="pill-group">
-          <button class="chip" id="btnRatio" onclick="cycleRatio()">비율: 자동 (9:16)</button>
-          <button class="chip" id="btnQuality" onclick="toggleQuality()">화질: HD</button>
-          <button class="chip active" id="btnMirror" onclick="toggleMirror()">좌우반전 ON</button>
-          <button class="chip" id="btnFit" onclick="toggleFit()">화각: 넓게</button>
-          <button class="chip" id="btnLibrary" onclick="openLibrary()">📁 보관함 (0)</button>
-        </div>
-        <div class="rec-badge" id="recBadge"><span class="dot"></span><span id="recTime">00:00</span></div>
-      </div>
-
-      <div class="countdown-overlay" id="countdownOverlay">
-        <div class="countdown-num" id="countdownNum">3</div>
-      </div>
-
-      <div class="cam-controls">
-        <div class="ctrl-col">
-          <div class="ctrl-row">
-            <button class="mini-btn" id="btnScroll" onclick="toggleAutoScroll()">▶ 대본 스크롤</button>
-            <button class="mini-btn" onclick="resetScroll()">⏮ 처음</button>
-            <span style="font-size:11px; color:#A1A1AA;">속도</span>
-            <input type="range" id="speedRange" min="0.5" max="4.0" step="0.1" value="1.6" />
-          </div>
-          <div class="ctrl-row">
-            <span style="font-size:11px; color:#A1A1AA;">글자</span>
-            <input type="range" id="sizeRange" min="16" max="42" step="2" value="24" oninput="syncFont()" />
-            <span id="resInfo" style="font-size:11px; color:#A1A1AA;">대기 중</span>
-          </div>
-        </div>
-        <button class="rec-btn" id="recBtn" onclick="toggleRecord()" title="녹화 시작/중지"></button>
-      </div>
-
-      <div class="start-overlay" id="startOverlay">
-        <div style="font-size:40px;">🎥</div>
-        <h2 style="margin:0; font-size:20px;">셀프캠 프롬프터</h2>
-        <p style="margin:0; font-size:13.5px; color:#A1A1AA; max-width:300px; line-height:1.5;">
-          카메라·마이크 권한을 허용하면<br>내 얼굴 위에 대본이 바로 뜹니다.
-        </p>
-        <button class="start-btn" onclick="startCamera()">카메라 켜기 (HD/4K)</button>
-        <div class="err-msg" id="errMsg"></div>
-      </div>
+      <div class="count" id="count" hidden><b id="countNum">3</b></div>
     </div>
+    <div class="hud" id="hud">
+      <div class="rail">
+        <button type="button" id="btnRatio">자동(화면 방향)</button>
+        <button type="button" id="btnQuality">화질 HD</button>
+        <button type="button" id="btnMirror">미러 켜짐</button>
+        <button type="button" id="btnFit">화각 꽉 채움</button>
+        <div class="tally" id="tally" hidden><span></span><b id="recTime">00:00</b></div>
+        <button type="button" id="btnLibrary">보관함 (0)</button>
+      </div>
+      <div class="dock">
+          <div class="dock-row">
+            <button type="button" class="text" id="btnScroll">스크롤 시작</button>
+            <button type="button" class="text" id="btnReset">처음으로</button>
+            <button type="button" class="text" id="btnEdit">대본 편집</button>
+          </div>
+          <div class="dock-row">
+            <label class="slider">속도
+              <input id="speedRange" type="range" min="0.4" max="3.5" step="0.1" value="1.4">
+              <b id="speedVal">1.4</b>
+            </label>
+            <label class="slider">글자
+              <input id="sizeRange" type="range" min="18" max="48" step="2" value="28">
+              <b id="sizeVal">28</b>
+            </label>
+          </div>
+          <div class="dock-rec">
+            <button type="button" class="shutter" id="recBtn" data-state="idle" aria-label="녹화 시작"></button>
+          </div>
+        </div>
+      </div>
+      <p class="busy" id="busy" hidden>영상을 만들고 있습니다</p>
+      <div class="gate" id="gate">
+        <div class="visor">
+          <p class="visor-text">앞 카메라 위에 대본이 올라갑니다.</p>
+        </div>
+        <button type="button" class="start" id="btnStart">카메라 켜기</button>
+        <p class="err" id="errMsg"></p>
+      </div>
+      <p class="live-err" id="liveErr" hidden role="alert"></p>
   </section>
 
-  <div class="scroll-hint" onclick="document.getElementById('editorSection').scrollIntoView({behavior:'smooth'})">
-    ⬇️ 아래로 스크롤해서 대본 입력하기 (입력하면 위 화면에 바로 뜹니다)
-  </div>
-
-  <section class="editor-section" id="editorSection">
-    <div class="editor-header">
-      <h2 class="editor-title">📝 대본 입력창</h2>
-      <div style="display:flex; gap:6px;">
-        <button class="mini-btn" onclick="clearScript()">비우기</button>
-        <button class="mini-btn" onclick="window.scrollTo({top:0, behavior:'smooth'})">⬆️ 촬영 화면으로</button>
-      </div>
-    </div>
-    <textarea class="big-textarea" id="scriptInput" placeholder="여기에 촬영할 대본을 크게 편하게 입력하세요. 입력하는 즉시 위 셀프캠 화면에 반영됩니다." oninput="syncScript()"></textarea>
-    <div class="editor-footer">
+  <section class="script" id="scriptSection">
+    <h2 id="scriptHeading">대본</h2>
+    <textarea id="scriptInput" aria-labelledby="scriptHeading" placeholder="여기에 읽을 글을 적습니다. 적는 즉시 렌즈 위 유리에 올라갑니다."></textarea>
+    <div class="script-foot">
       <span id="charCount">0자</span>
-      <span>입력 내용은 기기에 자동 저장됩니다</span>
+      <span>이 기기에 자동으로 저장됩니다</span>
     </div>
   </section>
 
-  <div class="busy-pill" id="busyPill">🎬 MP4 영상 합성 중...</div>
-
-  <div class="review-modal" id="reviewModal">
-    <div class="review-box">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:15.5px;">🎬 촬영 완료 (보관함 자동 저장)</strong>
-        <span id="fileMeta" style="font-size:12px; color:#A1A1AA;"></span>
+  <div class="sheet" id="reviewSheet" hidden>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="reviewHeading">
+      <div class="sheet-head">
+        <h2 id="reviewHeading">찍은 영상</h2>
+        <button type="button" class="linkish" id="btnClose">닫기</button>
       </div>
+      <div class="facts" id="fileMeta"></div>
       <video class="review-video" id="reviewVideo" controls playsinline></video>
-      <div class="save-status" id="saveStatus"></div>
-      <div class="review-actions">
-        <button class="btn-discard" onclick="deleteCurrentRecording()">🗑 삭제</button>
-        <button class="btn-discard" onclick="closeReviewModal()">닫기</button>
-        <button class="btn-discard" onclick="downloadCurrentFile()">📥 파일</button>
-        <button class="btn-save" onclick="shareOrSaveCurrent()">💾 사진첩 저장</button>
+      <p class="audio-report" id="audioReport"></p>
+      <p class="status" id="saveStatus"></p>
+      <div class="actions">
+        <button type="button" class="primary" id="btnShare">사진첩에 저장</button>
+        <button type="button" id="btnDownload">파일로 받기</button>
+        <button type="button" class="danger" id="btnDelete">삭제</button>
       </div>
     </div>
   </div>
 
-  <div class="review-modal" id="libraryModal">
-    <div class="review-box">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:16px;">📁 최근 촬영 보관함</strong>
-        <button class="mini-btn" onclick="closeLibrary()">닫기</button>
+  <div class="sheet" id="librarySheet" hidden>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="libraryHeading">
+      <div class="sheet-head">
+        <h2 id="libraryHeading">보관함</h2>
+        <button type="button" class="linkish" id="btnCloseLibrary">닫기</button>
       </div>
-      <div style="font-size:12px; color:#A1A1AA;">촬영한 영상은 최대 10개까지 기기 내부에 보관됩니다.</div>
-      <div class="library-list" id="libraryList"></div>
+      <p class="note">최근 10개까지 이 기기에 남습니다.</p>
+      <p class="status" id="libraryStatus"></p>
+      <div id="libraryList"></div>
     </div>
   </div>
 
-  <script>
-    const preview = document.getElementById("preview");
-    const scriptInput = document.getElementById("scriptInput");
-    const prompterText = document.getElementById("prompterText");
-    const prompterOverlay = document.getElementById("prompterOverlay");
+  <script type="module">
+    import { Muxer, ArrayBufferTarget } from "https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.mjs";
+
+    const $ = (id) => document.getElementById(id);
+    const preview = $("preview");
+    const scriptInput = $("scriptInput");
+    const prompterText = $("prompterText");
+    const visor = $("visor");
+    const stage = $("stage");
+    const recBtn = $("recBtn");
+    const CODECS = ["avc1.42002a", "avc1.4d002a", "avc1.64002a", "avc1.420028"];
+    const DB_NAME = "selfcam_recordings_db";
+    const STORE = "recordings";
+    const MAX_TAKES = 10;
 
     let stream = null;
-    let recordedBlobUrl = null;
-    let currentRecording = null;
-    let isRecording = false;
-    let isCountingDown = false;
-    let countdownTimer = null;
-    let isMirrored = true;
-    let isCover = false;
-    let quality = "hd";
     let ratioMode = "auto";
-
-    let isScrolling = false;
-    let rafId = null;
-    let lastTs = 0;
-    let recSec = 0;
-    let recStartPerf = 0;
-    let recIv = null;
-
-    // WebCodecs + mp4-muxer state
-    let mp4MuxerMod = null;
-    let videoEncoder = null;
-    let videoEncoderFailed = false;
+    let quality = "hd";
+    let mirrored = true;
+    let cover = true;
+    let phase = "idle";
+    let countTimer = null;
+    let scrollOn = false;
+    let scrollRaf = 0;
+    let scrollTs = 0;
+let recRaf = 0;
+  let lastCapture = 0;
+  let recStartPerf = 0;
+    let recTimer = 0;
+    let recGen = 0;
     let audioCtx = null;
+    let keepGain = null;
+    let audioSource = null;
+    let audioProc = null;
+    let audioMute = null;
+    let videoEncoder = null;
     let audioEncoder = null;
-    let audioEncoderFailed = false;
-    let audioSourceNode = null;
-    let audioProcNode = null;
-    let audioMuteGain = null;
-    let audioChunksList = [];
-    let useAudioEncoder = false;
-    let audioRecorder = null;
-    let audioChunks = [];
-    let audioStopPromise = null;
-    let audioStartPerf = 0;
     let encodeCanvas = null;
     let encodeCtx = null;
-    let encodeRaf = null;
+    let encW = 720;
+    let encH = 1280;
+    let videoChunks = [];
+    let audioChunks = [];
     let frameIndex = 0;
-    let videoChunksList = [];
-    let encoderWidth = 1080;
-    let encoderHeight = 1920;
-
-    // IndexedDB persistent library
-    const DB_NAME = "selfcam_recordings_db";
-    const STORE_NAME = "recordings";
-    const MAX_SAVED_VIDEOS = 10;
-
-    function openRecDB() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 1);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            db.createObjectStore(STORE_NAME, { keyPath: "id" });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    async function saveRecordingToDB(item) {
-      try {
-        if (navigator.storage && navigator.storage.persist) {
-          navigator.storage.persist().catch(() => {});
-        }
-        const db = await openRecDB();
-        await new Promise((resolve, reject) => {
-          const tx = db.transaction(STORE_NAME, "readwrite");
-          tx.objectStore(STORE_NAME).put(item);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-        });
-        const all = await listRecordingsFromDB();
-        if (all.length > MAX_SAVED_VIDEOS) {
-          const toDelete = all.slice(MAX_SAVED_VIDEOS);
-          await new Promise((resolve) => {
-            const tx = db.transaction(STORE_NAME, "readwrite");
-            const store = tx.objectStore(STORE_NAME);
-            toDelete.forEach(old => store.delete(old.id));
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-          });
-        }
-        await refreshLibraryCount();
-      } catch (e) {
-        console.warn("IndexedDB save failed:", e);
-      }
-    }
-
-    async function listRecordingsFromDB() {
-      try {
-        const db = await openRecDB();
-        return await new Promise((resolve) => {
-          const tx = db.transaction(STORE_NAME, "readonly");
-          const req = tx.objectStore(STORE_NAME).getAll();
-          req.onsuccess = () => {
-            const rows = (req.result || []).sort((a, b) => b.createdAt - a.createdAt);
-            resolve(rows);
-          };
-          req.onerror = () => resolve([]);
-        });
-      } catch (e) {
-        return [];
-      }
-    }
-
-    async function deleteRecordingFromDB(id) {
-      try {
-        const db = await openRecDB();
-        await new Promise((resolve) => {
-          const tx = db.transaction(STORE_NAME, "readwrite");
-          tx.objectStore(STORE_NAME).delete(id);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-        });
-        await refreshLibraryCount();
-      } catch (e) {}
-    }
-
-    async function refreshLibraryCount() {
-      const list = await listRecordingsFromDB();
-      const btn = document.getElementById("btnLibrary");
-      if (btn) btn.textContent = `📁 보관함 (${list.length})`;
-      return list;
-    }
-
-    // Fallback MediaRecorder
+    let videoFailed = false;
+    let sampleCursor = 0;
+    let audioOriginSec = null;
+    let audioRate = 48000;
+    let inputRate = 48000;
+    let audioFormat = "f32-planar";
+    let audioMuxCodec = "aac";
+    let audioChannels = 1;
+    let audioPeak = 0;
+    let audioMeasured = false;
+    let fitCover = true;
+    let fitMirror = true;
+    let audioPlanPromise = null;
+    let audioDecision = null;
+    let audioRecorder = null;
+    let audioRecorderChunks = [];
+    let audioRecorderStartedAt = 0;
+    let audioRecorderMime = "";
+    let current = null;
+    let reviewUrl = "";
     let fallbackRecorder = null;
     let fallbackChunks = [];
 
-    const saved = localStorage.getItem("cam_tp_script");
-    scriptInput.value = saved !== null ? saved : "안녕하세요!\n여기에 대본을 입력하면\n위 셀프캠 화면에 대본이 바로 뜹니다.\n\n녹화 버튼을 누르고\n대본 스크롤을 켜서 촬영해 보세요!";
-    syncScript();
+    function defaultScript() {
+      return "안녕하세요.\n오늘은 이 문장부터 읽습니다.\n\n렌즈를 보고 스크롤을 켠 다음\n녹화 버튼을 누르세요.";
+    }
+
+    function readSavedScript() {
+      try {
+        const saved = localStorage.getItem("cam_tp_script");
+        if (saved !== null) return saved;
+      } catch (e) {}
+      return defaultScript();
+    }
 
     function syncScript() {
-      prompterText.textContent = scriptInput.value;
-      document.getElementById("charCount").textContent = scriptInput.value.length + "자";
-      localStorage.setItem("cam_tp_script", scriptInput.value);
+      const value = scriptInput.value;
+      prompterText.textContent = value;
+      $("charCount").textContent = value.length + "자";
+      try { localStorage.setItem("cam_tp_script", value); } catch (e) {}
     }
 
-    function clearScript() {
-      scriptInput.value = "";
-      syncScript();
-      scriptInput.focus();
+    function syncType() {
+      const size = $("sizeRange").value;
+      prompterText.style.fontSize = size + "px";
+      $("sizeVal").textContent = size;
+      $("speedVal").textContent = Number($("speedRange").value).toFixed(1);
     }
 
-    function syncFont() {
-      prompterText.style.fontSize = document.getElementById("sizeRange").value + "px";
+    function effectiveRatio() {
+      if (ratioMode === "9-16" || ratioMode === "16-9") return ratioMode;
+      return window.innerWidth > window.innerHeight ? "16-9" : "9-16";
     }
 
-    function applyRatio() {
-      const stage = document.getElementById("camStage");
-      const btn = document.getElementById("btnRatio");
-      const isLand = window.innerWidth > window.innerHeight;
-      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
-      stage.classList.remove("r-9-16", "r-16-9");
-      stage.classList.add("r-" + eff);
-      const label = ratioMode === "auto" ? `자동 (${eff === "9-16" ? "9:16" : "16:9"})` : (eff === "9-16" ? "9:16 세로" : "16:9 가로");
-      btn.textContent = "비율: " + label;
+    function encodeSize(eff) {
+      const hi = quality === "4k";
+      if (eff === "16-9") return hi ? [1920, 1080] : [1280, 720];
+      return hi ? [1080, 1920] : [720, 1280];
     }
 
-    function cycleRatio() {
-      if (isRecording) return;
-      const order = ["auto", "9-16", "16-9"];
-      ratioMode = order[(order.indexOf(ratioMode) + 1) % order.length];
-      applyRatio();
-      if (stream) startCamera();
+    function applyFrame() {
+      const eff = effectiveRatio();
+      stage.classList.toggle("p", eff === "9-16");
+      stage.classList.toggle("l", eff === "16-9");
+      const ratioLabel = ratioMode === "auto"
+        ? "자동(화면 방향)"
+        : (eff === "9-16" ? "9:16 세로" : "16:9 가로");
+      $("btnRatio").textContent = ratioLabel;
+      $("btnQuality").textContent = quality === "4k" ? "화질 4K" : "화질 HD";
+      $("btnMirror").textContent = mirrored ? "미러 켜짐" : "미러 꺼짐";
+      $("btnFit").textContent = cover ? "화각 꽉 채움" : "화각 넓게";
+      preview.classList.toggle("mirror", mirrored);
+      preview.classList.toggle("cover", cover);
     }
 
-    function toggleMirror() {
-      if (isRecording) return;
-      isMirrored = !isMirrored;
-      preview.classList.toggle("mirrored", isMirrored);
-      const btn = document.getElementById("btnMirror");
-      btn.textContent = "좌우반전 " + (isMirrored ? "ON" : "OFF");
-      btn.classList.toggle("active", isMirrored);
+    function lockCapture(locked) {
+      ["btnRatio", "btnQuality", "btnMirror", "btnFit"].forEach((id) => {
+        $(id).disabled = locked;
+      });
     }
 
-    function toggleFit() {
-      isCover = !isCover;
-      preview.classList.toggle("fill-cover", isCover);
-      const btn = document.getElementById("btnFit");
-      btn.textContent = "화각: " + (isCover ? "꽉 채움" : "넓게");
-      btn.classList.toggle("active", isCover);
+    function showLive(message) {
+      const el = $("liveErr");
+      if (!message) {
+        el.hidden = true;
+        el.textContent = "";
+        return;
+      }
+      el.hidden = false;
+      el.textContent = message;
     }
 
-    function toggleQuality() {
-      if (isRecording) return;
-      quality = quality === "hd" ? "4k" : "hd";
-      document.getElementById("btnQuality").textContent = "화질: " + (quality === "4k" ? "4K" : "HD");
-      if (stream) startCamera();
+    function setPhase(next) {
+      phase = next;
+      const counting = next === "count";
+      const recording = next === "rec";
+      const busy = next === "busy" || next === "arm";
+      lockCapture(counting || recording || busy);
+      recBtn.dataset.state = recording ? "rec" : busy ? "busy" : "idle";
+      recBtn.setAttribute("aria-label", counting ? "카운트 취소" : recording ? "녹화 중지" : "녹화 시작");
+      recBtn.disabled = next === "busy";
+      $("tally").hidden = !recording;
+      $("busy").hidden = next !== "busy";
     }
 
-    async function startCamera() {
-      const errEl = document.getElementById("errMsg");
-      errEl.textContent = "";
-      if (stream) stream.getTracks().forEach(t => t.stop());
+    function cameraError(e) {
+      if (e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError")) {
+        return "카메라 권한이 없습니다. 사파리 설정에서 카메라를 허용한 뒤 다시 눌러 주세요.";
+      }
+      if (e && e.name === "NotFoundError") return "이 기기에서 카메라를 찾지 못했습니다.";
+      return "카메라를 열지 못했습니다. 다시 눌러 주세요.";
+    }
 
-      const isLand = window.innerWidth > window.innerHeight;
-      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
-      const w = quality === "4k" ? 3840 : 1920;
-      const h = quality === "4k" ? 2160 : 1080;
-
+    async function openCamera() {
+      releaseAudioGraph();
+      await discardAudioRecorder();
+      const err = $("errMsg");
+      err.textContent = "";
+      showLive("");
+      const longSide = quality === "4k" ? 3840 : 1920;
+      const shortSide = quality === "4k" ? 2160 : 1080;
+      const video = {
+        facingMode: "user",
+        width: { ideal: longSide },
+        height: { ideal: shortSide },
+        frameRate: { ideal: 30, max: 30 }
+      };
+      const audio = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 1 }
+      };
+      let next = null;
+      let micNote = "";
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: "user",
-            width: { ideal: eff === "16-9" ? w : h },
-            height: { ideal: eff === "16-9" ? h : w },
-            aspectRatio: { ideal: eff === "16-9" ? 16 / 9 : 9 / 16 },
-            frameRate: { ideal: 30, max: 30 }
-          },
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true
+        try {
+          next = await navigator.mediaDevices.getUserMedia({ video, audio });
+        } catch (e) {
+          try {
+            next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio });
+          } catch (e2) {
+            next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+            micNote = "마이크 없이 카메라만 켜졌습니다. 설정에서 마이크를 허용하면 소리가 함께 녹음됩니다.";
           }
-        });
+        }
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        stream = next;
         preview.srcObject = stream;
         await preview.play();
-        document.getElementById("startOverlay").classList.add("hidden");
-        const track = stream.getVideoTracks()[0];
-        const s = track.getSettings();
-        const engineTag = typeof VideoEncoder === "function" ? "WebCodecs" : "MR";
-        document.getElementById("resInfo").textContent = `${s.width || "?"}×${s.height || "?"} · ${engineTag}`;
+        $("gate").hidden = true;
+        if (micNote) showLive(micNote);
       } catch (e) {
-        errEl.textContent = "카메라를 열 수 없어요: " + (e.message || e.name);
+        const message = cameraError(e);
+        if ($("gate").hidden) showLive(message);
+        else err.textContent = message;
       }
     }
 
-    function toggleAutoScroll() {
-      isScrolling = !isScrolling;
-      const btn = document.getElementById("btnScroll");
-      btn.textContent = isScrolling ? "⏸ 스크롤 중지" : "▶ 대본 스크롤";
-      btn.classList.toggle("active", isScrolling);
-      if (isScrolling) {
-        lastTs = performance.now();
-        rafId = requestAnimationFrame(tickScroll);
-      } else if (rafId) {
-        cancelAnimationFrame(rafId);
-      }
-    }
-
-    function resetScroll() {
-      isScrolling = false;
-      document.getElementById("btnScroll").textContent = "▶ 대본 스크롤";
-      document.getElementById("btnScroll").classList.remove("active");
-      if (rafId) cancelAnimationFrame(rafId);
-      prompterOverlay.scrollTop = 0;
-    }
-
-    function tickScroll(now) {
-      if (!isScrolling) return;
-      const dt = (now - lastTs) / 1000;
-      lastTs = now;
-      const spd = parseFloat(document.getElementById("speedRange").value);
-      prompterOverlay.scrollTop += dt * 34 * spd;
-      rafId = requestAnimationFrame(tickScroll);
-    }
-
-    function ensureAudioCtx() {
+    function armAudio() {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       if (!audioCtx || audioCtx.state === "closed") {
         audioCtx = new AC();
+        keepGain = audioCtx.createGain();
+        keepGain.gain.value = 0;
+        const osc = audioCtx.createOscillator();
+        osc.frequency.value = 20;
+        osc.connect(keepGain);
+        keepGain.connect(audioCtx.destination);
+        osc.start();
       }
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
-      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
       return audioCtx;
     }
 
-    function toggleRecord() {
-      if (!stream) {
-        startCamera();
-        return;
-      }
-      ensureAudioCtx();
-      if (isCountingDown) {
-        cancelCountdown();
-        return;
-      }
-      if (!isRecording) startCountdownThenRecord();
-      else stopRecord();
+    function ensureAudioGraph() {
+      const track = stream && stream.getAudioTracks()[0];
+      if (!track || !audioCtx || audioProc) return;
+      audioSource = audioCtx.createMediaStreamSource(new MediaStream([track]));
+      audioProc = audioCtx.createScriptProcessor(2048, 1, 1);
+      audioMute = audioCtx.createGain();
+      audioMute.gain.value = 0;
+      audioProc.onaudioprocess = (ev) => {
+        if (phase !== "rec" || !audioEncoder || audioEncoder.state !== "configured") return;
+        audioMeasured = true;
+        const input = ev.inputBuffer.getChannelData(0);
+        for (let i = 0; i < input.length; i += 16) {
+          const amp = Math.abs(input[i]);
+          if (amp > audioPeak) audioPeak = amp;
+        }
+        const frames = input.length;
+        if (audioOriginSec === null) audioOriginSec = (performance.now() - recStartPerf) / 1000;
+        const timestamp = Math.max(0, Math.round((audioOriginSec + sampleCursor / inputRate) * 1e6));
+        const pcm = resampleMono(input, inputRate, audioRate);
+        encodePcm(pcm, timestamp);
+        sampleCursor += frames;
+      };
+      audioSource.connect(audioProc);
+      audioProc.connect(audioMute);
+      audioMute.connect(audioCtx.destination);
     }
 
-    function startCountdownThenRecord() {
-      isCountingDown = true;
-      let left = 3;
-      const overlay = document.getElementById("countdownOverlay");
-      const numEl = document.getElementById("countdownNum");
-      const btn = document.getElementById("recBtn");
-      btn.classList.add("counting");
-      btn.textContent = String(left);
-      numEl.textContent = String(left);
-      overlay.classList.add("on");
+    function encodePcm(pcm, timestamp) {
+      const make = (format) => new AudioData({
+        format,
+        sampleRate: audioRate,
+        numberOfFrames: pcm.length,
+        numberOfChannels: 1,
+        timestamp,
+        data: pcm
+      });
+      let data = null;
+      try {
+        data = make(audioFormat);
+        audioEncoder.encode(data);
+      } catch (e) {
+        if (data) data.close();
+        data = null;
+        if (audioFormat !== "f32") {
+          audioFormat = "f32";
+          try {
+            data = make("f32");
+            audioEncoder.encode(data);
+          } catch (e2) {}
+        }
+      }
+      if (data) data.close();
+    }
 
-      countdownTimer = setInterval(() => {
-        left--;
-        if (left > 0) {
-          btn.textContent = String(left);
-          numEl.textContent = String(left);
-          numEl.style.animation = "none";
-          void numEl.offsetWidth;
-          numEl.style.animation = "popIn 0.85s ease-out";
-        } else {
-          cancelCountdown();
+    function tickScroll(now) {
+      if (!scrollOn) return;
+      const dt = (now - scrollTs) / 1000;
+      scrollTs = now;
+      const speed = parseFloat($("speedRange").value) || 1;
+      visor.scrollTop += dt * 36 * speed;
+      scrollRaf = requestAnimationFrame(tickScroll);
+    }
+
+    function setScroll(on) {
+      scrollOn = on;
+      $("btnScroll").textContent = on ? "스크롤 멈춤" : "스크롤 시작";
+      $("btnScroll").setAttribute("aria-pressed", on ? "true" : "false");
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      if (on) {
+        scrollTs = performance.now();
+        scrollRaf = requestAnimationFrame(tickScroll);
+      }
+    }
+
+    function showCount(n) {
+      const num = $("countNum");
+      num.textContent = String(n);
+      $("count").hidden = false;
+    }
+
+    function hideCount() {
+      $("count").hidden = true;
+    }
+
+    function beginCountdown() {
+      if (phase !== "idle" || !stream) return;
+      setPhase("count");
+      let left = 3;
+      showCount(left);
+      countTimer = setInterval(() => {
+        left -= 1;
+        if (left > 0) showCount(left);
+        else {
+          clearInterval(countTimer);
+          countTimer = null;
+          hideCount();
           startRecord();
         }
       }, 1000);
     }
 
     function cancelCountdown() {
-      if (countdownTimer) {
-        clearInterval(countdownTimer);
-        countdownTimer = null;
-      }
-      isCountingDown = false;
-      document.getElementById("countdownOverlay").classList.remove("on");
-      const btn = document.getElementById("recBtn");
-      btn.classList.remove("counting");
-      btn.textContent = "";
+      if (countTimer) clearInterval(countTimer);
+      countTimer = null;
+      hideCount();
+      recGen += 1;
+      setPhase("idle");
+      if (audioDecision && audioDecision.kind === "recorder") discardAudioRecorder();
     }
 
-    // Extract raw AAC frames & AudioSpecificConfig from audio-only MP4 / fMP4
-    function extractAacFromMp4(buf) {
-      const view = new DataView(buf);
-      const bytes = new Uint8Array(buf);
-      const len = buf.byteLength;
-
-      function boxType(off) {
-        return String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    function onShutter() {
+      armAudio();
+      if (!stream) {
+        openCamera();
+        return;
       }
-      function readU64(off) {
-        return view.getUint32(off) * 4294967296 + view.getUint32(off + 4);
+      if (phase === "count") {
+        cancelCountdown();
+        return;
       }
-
-      let sampleRate = 48000;
-      let numberOfChannels = 1;
-      let description = null;
-      let defaultSampleSize = 0;
-      let defaultSampleDur = 1024;
-      const stszSizes = [];
-      const chunkOffsets = [];
-      const stscEntries = [];
-      const frames = [];
-
-      const containers = new Set(["moov", "trak", "mdia", "minf", "stbl", "mvex", "moof", "traf"]);
-
-      function parseEsds(start, end) {
-        let p = start + 4; // skip version/flags
-        while (p + 2 < end) {
-          const tag = bytes[p++];
-          let sz = 0;
-          for (let i = 0; i < 4 && p < end; i++) {
-            const b = bytes[p++];
-            sz = (sz << 7) | (b & 0x7f);
-            if (!(b & 0x80)) break;
-          }
-          if (tag === 0x03) {
-            p += 2; // ES_ID
-            const flags = bytes[p++];
-            if (flags & 0x80) p += 2;
-            if (flags & 0x40) p += 1 + bytes[p];
-            if (flags & 0x20) p += 2;
-          } else if (tag === 0x04) {
-            p += 13; // objectType + streamType + bufferSize + max/avg bitrate
-          } else if (tag === 0x05) {
-            description = bytes.slice(p, Math.min(end, p + sz));
-            return;
-          } else {
-            p += sz;
-          }
-        }
+      if (phase === "rec" || phase === "arm") {
+        recGen += 1;
+        if (phase === "rec") stopRecord();
+        else setPhase("idle");
+        return;
       }
-
-      function walk(start, end, ctx) {
-        let pos = start;
-        while (pos + 8 <= end) {
-          let size = view.getUint32(pos);
-          const type = boxType(pos);
-          let hdr = 8;
-          if (size === 1) {
-            if (pos + 16 > end) break;
-            size = readU64(pos + 8);
-            hdr = 16;
-          } else if (size === 0) {
-            size = end - pos;
-          }
-          if (size < hdr || pos + size > end) break;
-          const body = pos + hdr;
-          const boxEnd = pos + size;
-
-          if (type === "mp4a" && body + 28 <= boxEnd) {
-            numberOfChannels = view.getUint16(body + 16) || 1;
-            sampleRate = (view.getUint32(body + 24) >>> 16) || 48000;
-            walk(body + 28, boxEnd, ctx);
-          } else if (type === "esds" && body + 4 < boxEnd) {
-            parseEsds(body, boxEnd);
-          } else if (type === "stsz" && body + 12 <= boxEnd) {
-            const sampleSize = view.getUint32(body + 4);
-            const count = view.getUint32(body + 8);
-            if (sampleSize > 0) {
-              for (let i = 0; i < count; i++) stszSizes.push(sampleSize);
-            } else {
-              let p = body + 12;
-              for (let i = 0; i < count && p + 4 <= boxEnd; i++, p += 4) {
-                stszSizes.push(view.getUint32(p));
-              }
-            }
-          } else if (type === "stco" && body + 8 <= boxEnd) {
-            const count = view.getUint32(body + 4);
-            let p = body + 8;
-            for (let i = 0; i < count && p + 4 <= boxEnd; i++, p += 4) chunkOffsets.push(view.getUint32(p));
-          } else if (type === "co64" && body + 8 <= boxEnd) {
-            const count = view.getUint32(body + 4);
-            let p = body + 8;
-            for (let i = 0; i < count && p + 8 <= boxEnd; i++, p += 8) chunkOffsets.push(readU64(p));
-          } else if (type === "stsc" && body + 8 <= boxEnd) {
-            const count = view.getUint32(body + 4);
-            let p = body + 8;
-            for (let i = 0; i < count && p + 12 <= boxEnd; i++, p += 12) {
-              stscEntries.push({ firstChunk: view.getUint32(p), samplesPerChunk: view.getUint32(p + 4) });
-            }
-          } else if (type === "moof") {
-            ctx.moofStart = pos;
-            walk(body, boxEnd, ctx);
-          } else if (type === "tfhd" && body + 8 <= boxEnd) {
-            const flags = (view.getUint8(body + 1) << 16) | (view.getUint8(body + 2) << 8) | view.getUint8(body + 3);
-            let p = body + 8;
-            ctx.baseDataOffset = (flags & 0x000001) ? readU64(p) : ctx.moofStart;
-            if (flags & 0x000001) p += 8;
-            if (flags & 0x000002) p += 4;
-            if (flags & 0x000008) { defaultSampleDur = view.getUint32(p) || 1024; p += 4; }
-            if (flags & 0x000010) { defaultSampleSize = view.getUint32(p); p += 4; }
-          } else if (type === "trun" && body + 8 <= boxEnd) {
-            const flags = (view.getUint8(body + 1) << 16) | (view.getUint8(body + 2) << 8) | view.getUint8(body + 3);
-            const count = view.getUint32(body + 4);
-            let p = body + 8;
-            const dataOffset = (flags & 0x000001) ? view.getInt32(p) : 0;
-            if (flags & 0x000001) p += 4;
-            if (flags & 0x000004) p += 4;
-            let dataPtr = (ctx.baseDataOffset != null ? ctx.baseDataOffset : ctx.moofStart) + dataOffset;
-            const hasDur = !!(flags & 0x000100);
-            const hasSize = !!(flags & 0x000200);
-            const hasFlags = !!(flags & 0x000400);
-            const hasCto = !!(flags & 0x000800);
-            for (let i = 0; i < count && p <= boxEnd; i++) {
-              const dur = hasDur && p + 4 <= boxEnd ? (p += 4, view.getUint32(p - 4)) : defaultSampleDur;
-              const sz = hasSize && p + 4 <= boxEnd ? (p += 4, view.getUint32(p - 4)) : defaultSampleSize;
-              if (hasFlags) p += 4;
-              if (hasCto) p += 4;
-              if (sz > 0 && dataPtr + sz <= len) {
-                frames.push({ data: bytes.subarray(dataPtr, dataPtr + sz), dur: dur || 1024 });
-                dataPtr += sz;
-              }
-            }
-          } else if (containers.has(type)) {
-            walk(body, boxEnd, type === "traf" ? { ...ctx } : ctx);
-          }
-          pos = boxEnd;
-        }
-      }
-
-      walk(0, len, {});
-
-      // Non-fragmented MP4 fallback (stsz + stco + stsc)
-      if (!frames.length && stszSizes.length && chunkOffsets.length) {
-        let sIdx = 0;
-        for (let c = 0; c < chunkOffsets.length && sIdx < stszSizes.length; c++) {
-          const chunkNum = c + 1;
-          let spc = 1;
-          for (let e = stscEntries.length - 1; e >= 0; e--) {
-            if (chunkNum >= stscEntries[e].firstChunk) {
-              spc = stscEntries[e].samplesPerChunk;
-              break;
-            }
-          }
-          let off = chunkOffsets[c];
-          for (let k = 0; k < spc && sIdx < stszSizes.length; k++, sIdx++) {
-            const sz = stszSizes[sIdx];
-            if (off + sz <= len) {
-              frames.push({ data: bytes.subarray(off, off + sz), dur: 1024 });
-            }
-            off += sz;
-          }
-        }
-      }
-
-      return { sampleRate, numberOfChannels, description, frames };
+      if (phase === "busy") return;
+      ensureAudioGraph();
+      primeAudio();
+      showLive("");
+      beginCountdown();
     }
 
-    async function loadMp4Muxer() {
-      if (!mp4MuxerMod) {
-        mp4MuxerMod = await import("https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.mjs");
-      }
-      return mp4MuxerMod;
-    }
-
-    async function pickVideoEncoderConfig(cw, ch) {
-      const bitrate = quality === "4k" ? 8000000 : 5000000;
-      const codecs = ["avc1.42002a", "avc1.4d002a", "avc1.64002a", "avc1.420028", "avc1.42001f"];
-      for (const codec of codecs) {
-        const cfg = {
+    async function pickVideoConfig(w, h) {
+      const bitrate = quality === "4k" ? 8000000 : 4000000;
+      for (const codec of CODECS) {
+        const config = {
           codec,
-          width: cw,
-          height: ch,
+          width: w,
+          height: h,
           bitrate,
           framerate: 30,
-          avc: { format: "avc" },
-          hardwareAcceleration: "prefer-hardware"
+          avc: { format: "avc" }
         };
         try {
-          const res = await VideoEncoder.isConfigSupported(cfg);
-          if (res && res.supported) return cfg;
+          const supported = await VideoEncoder.isConfigSupported(config);
+          if (supported && supported.supported) return config;
         } catch (e) {}
       }
-      throw new Error("No supported H.264 encoder config for " + cw + "x" + ch);
-    }
-
-    async function pickAudioEncoderConfig(sampleRate) {
-      if (typeof AudioEncoder !== "function") return null;
-      const cfg = {
-        codec: "mp4a.40.2",
-        sampleRate,
-        numberOfChannels: 1,
-        bitrate: 128000
-      };
-      try {
-        const res = await AudioEncoder.isConfigSupported(cfg);
-        if (res && res.supported) return cfg;
-      } catch (e) {}
       return null;
     }
 
-    async function startRecord() {
-      // Prefer WebCodecs + mp4-muxer for exact 1:1 duration & zero freeze on iOS Safari
-      if (typeof VideoEncoder === "function") {
-        try {
-          await loadMp4Muxer();
-          await startWebCodecsRecord();
-          return;
-        } catch (e) {
-          console.warn("WebCodecs fallback to MediaRecorder:", e);
-        }
+    async function encoderSupports(codec, sampleRate) {
+      try {
+        const res = await AudioEncoder.isConfigSupported({
+          codec,
+          sampleRate,
+          numberOfChannels: 1,
+          bitrate: 128000
+        });
+        return !!(res && res.supported);
+      } catch (e) {
+        return false;
       }
-      startFallbackMediaRecorder();
     }
 
-    async function startWebCodecsRecord() {
-      const isLand = window.innerWidth > window.innerHeight;
-      const eff = ratioMode === "auto" ? (isLand ? "16-9" : "9-16") : ratioMode;
-      if (eff === "16-9") {
-        encoderWidth = quality === "4k" ? 1920 : 1280;
-        encoderHeight = quality === "4k" ? 1080 : 720;
-      } else {
-        encoderWidth = quality === "4k" ? 1080 : 720;
-        encoderHeight = quality === "4k" ? 1920 : 1280;
-      }
-
-      if (!encodeCanvas) encodeCanvas = document.createElement("canvas");
-      encodeCanvas.width = encoderWidth;
-      encodeCanvas.height = encoderHeight;
-      encodeCtx = encodeCanvas.getContext("2d", { alpha: false, desynchronized: true });
-
-      videoChunksList = [];
-      audioChunksList = [];
-      frameIndex = 0;
-      videoEncoderFailed = false;
-      audioEncoderFailed = false;
-      useAudioEncoder = false;
-      audioStartPerf = 0;
-
-      const cfg = await pickVideoEncoderConfig(encoderWidth, encoderHeight);
-      videoEncoder = new VideoEncoder({
-        output: (chunk, meta) => {
-          const buf = new Uint8Array(chunk.byteLength);
-          chunk.copyTo(buf);
-          videoChunksList.push({
-            data: buf,
-            type: chunk.type,
-            timestamp: chunk.timestamp,
-            duration: chunk.duration || 33333,
-            meta
+    function trialEncode(config, format) {
+      return new Promise((resolve) => {
+        let enc = null;
+        let count = 0;
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { if (enc && enc.state !== "closed") enc.close(); } catch (e) {}
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), 800);
+        try {
+          enc = new AudioEncoder({
+            output: () => { count += 1; },
+            error: () => finish(false)
           });
-        },
-        error: e => {
-          console.error("VideoEncoder error:", e);
-          videoEncoderFailed = true;
+          enc.configure({
+            codec: config.codec,
+            sampleRate: config.sampleRate,
+            numberOfChannels: 1,
+            bitrate: 128000
+          });
+          const pcm = new Float32Array(2048);
+          pcm[0] = 0.2;
+          const data = new AudioData({
+            format,
+            sampleRate: config.sampleRate,
+            numberOfFrames: pcm.length,
+            numberOfChannels: 1,
+            timestamp: 0,
+            data: pcm
+          });
+          enc.encode(data);
+          data.close();
+          enc.flush().then(() => finish(count > 0)).catch(() => finish(false));
+        } catch (e) {
+          finish(false);
         }
       });
-      videoEncoder.configure(cfg);
-
-      const audioTracks = stream.getAudioTracks();
-      const ctx = audioTracks.length ? ensureAudioCtx() : null;
-      const aCfg = ctx ? await pickAudioEncoderConfig(ctx.sampleRate) : null;
-
-      recStartPerf = performance.now();
-
-      if (audioTracks.length && ctx && aCfg && typeof AudioData === "function") {
-        useAudioEncoder = true;
-        const aStream = new MediaStream(audioTracks);
-        audioEncoder = new AudioEncoder({
-          output: (chunk, meta) => {
-            const buf = new Uint8Array(chunk.byteLength);
-            chunk.copyTo(buf);
-            audioChunksList.push({
-              data: buf,
-              type: chunk.type,
-              timestamp: chunk.timestamp,
-              duration: chunk.duration || 21333,
-              meta
-            });
-          },
-          error: e => {
-            console.error("AudioEncoder error:", e);
-            audioEncoderFailed = true;
-          }
-        });
-        audioEncoder.configure(aCfg);
-
-        audioSourceNode = ctx.createMediaStreamSource(aStream);
-        audioProcNode = ctx.createScriptProcessor(2048, 1, 1);
-        audioMuteGain = ctx.createGain();
-        audioMuteGain.gain.value = 0;
-
-        let audioSampleCursor = 0;
-        let audioBaseUs = null;
-        let lastAudioInUs = -1;
-
-        audioProcNode.onaudioprocess = ev => {
-          if (!isRecording || !audioEncoder || audioEncoder.state !== "configured") return;
-          const input = ev.inputBuffer.getChannelData(0);
-          const sr = ctx.sampleRate;
-          const chunkDurUs = Math.round((input.length / sr) * 1000000);
-          const nowUs = Math.max(0, Math.round((performance.now() - recStartPerf) * 1000) - chunkDurUs);
-          if (audioBaseUs === null) {
-            audioBaseUs = nowUs;
-          }
-          let tsUs = audioBaseUs + Math.round((audioSampleCursor / sr) * 1000000);
-          if (tsUs <= lastAudioInUs) {
-            tsUs = lastAudioInUs + chunkDurUs;
-          }
-          lastAudioInUs = tsUs;
-          const copy = new Float32Array(input);
-          const ad = new AudioData({
-            format: "f32",
-            sampleRate: sr,
-            numberOfFrames: copy.length,
-            numberOfChannels: 1,
-            timestamp: tsUs,
-            data: copy
-          });
-          audioEncoder.encode(ad);
-          ad.close();
-          audioSampleCursor += copy.length;
-        };
-
-        audioSourceNode.connect(audioProcNode);
-        audioProcNode.connect(audioMuteGain);
-        audioMuteGain.connect(ctx.destination);
-        audioStopPromise = Promise.resolve();
-      } else if (audioTracks.length) {
-        // Fallback: audio-only MediaRecorder with start-time offset tracking
-        audioChunks = [];
-        const aStream = new MediaStream(audioTracks);
-        const aOpts = {};
-        if (MediaRecorder.isTypeSupported("audio/mp4")) aOpts.mimeType = "audio/mp4";
-        else if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) aOpts.mimeType = "audio/webm;codecs=opus";
-        audioRecorder = new MediaRecorder(aStream, aOpts);
-        audioRecorder.onstart = () => { audioStartPerf = performance.now(); };
-        audioRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) audioChunks.push(e.data); };
-        audioStopPromise = new Promise(resolve => {
-          audioRecorder.onstop = () => resolve();
-        });
-        audioRecorder.start();
-      } else {
-        audioRecorder = null;
-        audioStopPromise = Promise.resolve();
-      }
-
-      isRecording = true;
-      document.getElementById("recBtn").classList.add("recording");
-      document.getElementById("recBadge").classList.add("on");
-      recSec = 0;
-      document.getElementById("recTime").textContent = "00:00";
-      recIv = setInterval(() => {
-        recSec = Math.floor((performance.now() - recStartPerf) / 1000);
-        const m = String(Math.floor(recSec / 60)).padStart(2, "0");
-        const s = String(recSec % 60).padStart(2, "0");
-        document.getElementById("recTime").textContent = `${m}:${s}`;
-      }, 1000);
-
-      let lastFramePerf = 0;
-      function captureLoop(now) {
-        if (!isRecording) return;
-        if (!lastFramePerf || now - lastFramePerf >= 32) {
-          lastFramePerf = now;
-          if (videoEncoder && videoEncoder.state === "configured" && videoEncoder.encodeQueueSize < 8 && preview.readyState >= 2 && preview.videoWidth > 0) {
-            const vw = preview.videoWidth;
-            const vh = preview.videoHeight;
-            const targetAspect = encoderWidth / encoderHeight;
-            const srcAspect = vw / vh;
-            let sx = 0, sy = 0, sw = vw, sh = vh;
-            if (srcAspect > targetAspect) {
-              sw = vh * targetAspect;
-              sx = (vw - sw) / 2;
-            } else if (srcAspect < targetAspect) {
-              sh = vw / targetAspect;
-              sy = (vh - sh) / 2;
-            }
-
-            encodeCtx.save();
-            if (isMirrored) {
-              encodeCtx.translate(encoderWidth, 0);
-              encodeCtx.scale(-1, 1);
-            }
-            encodeCtx.drawImage(preview, sx, sy, sw, sh, 0, 0, encoderWidth, encoderHeight);
-            encodeCtx.restore();
-
-            const elapsedUs = Math.max(0, Math.round((performance.now() - recStartPerf) * 1000));
-            const frame = new VideoFrame(encodeCanvas, { timestamp: elapsedUs });
-            videoEncoder.encode(frame, { keyFrame: frameIndex % 30 === 0 });
-            frame.close();
-            frameIndex++;
-          }
-        }
-        encodeRaf = requestAnimationFrame(captureLoop);
-      }
-      encodeRaf = requestAnimationFrame(captureLoop);
     }
 
-    async function stopWebCodecsRecord() {
-      isRecording = false;
-      if (encodeRaf) cancelAnimationFrame(encodeRaf);
-      document.getElementById("recBtn").classList.remove("recording");
-      document.getElementById("recBadge").classList.remove("on");
-      if (recIv) clearInterval(recIv);
+    async function pickAudioPlan(ctx) {
+      const rate = Math.round(ctx.sampleRate);
+      const aacRates = [rate, 48000, 44100, 32000, 24000, 16000].filter((value, index, list) => value && list.indexOf(value) === index);
+      for (const sampleRate of aacRates) {
+        const supported = await encoderSupports("mp4a.40.2", sampleRate);
+        if (!supported && sampleRate !== rate) continue;
+        const config = { codec: "mp4a.40.2", sampleRate, mux: "aac" };
+        for (const format of ["f32-planar", "f32"]) {
+          if (await trialEncode(config, format)) return { ...config, format };
+        }
+      }
+      const opusRates = [rate, 48000].filter((value, index, list) => value && list.indexOf(value) === index);
+      for (const sampleRate of opusRates) {
+        if (!(await encoderSupports("opus", sampleRate))) continue;
+        const config = { codec: "opus", sampleRate, mux: "opus" };
+        for (const format of ["f32-planar", "f32"]) {
+          if (await trialEncode(config, format)) return { ...config, format };
+        }
+      }
+      return null;
+    }
 
-      const actualMs = Math.max(500, performance.now() - recStartPerf);
-      document.getElementById("busyPill").classList.add("on");
+    function audioRecorderType() {
+      if (typeof MediaRecorder !== "function") return "";
+      const types = ["audio/mp4", "audio/mp4;codecs=mp4a.40.2"];
+      for (const type of types) {
+        try { if (MediaRecorder.isTypeSupported(type)) return type; } catch (e) {}
+      }
+      return "";
+    }
 
+    function startAudioRecorder() {
+      if (audioRecorder && audioRecorder.state === "recording") return;
+      if (audioDecision && audioDecision.kind === "encoder") return;
+      const track = stream && stream.getAudioTracks()[0];
+      const mime = audioRecorderType();
+      if (!track || !mime) return;
+      releaseAudioGraph();
       try {
-        if (audioProcNode) {
-          audioProcNode.onaudioprocess = null;
-          try { audioProcNode.disconnect(); } catch (e) {}
-          audioProcNode = null;
-        }
-        if (audioSourceNode) {
-          try { audioSourceNode.disconnect(); } catch (e) {}
-          audioSourceNode = null;
-        }
-        if (audioMuteGain) {
-          try { audioMuteGain.disconnect(); } catch (e) {}
-          audioMuteGain = null;
-        }
-
-        if (videoEncoder && videoEncoder.state !== "closed") {
-          await videoEncoder.flush();
-          videoEncoder.close();
-        }
-        if (audioEncoder && audioEncoder.state !== "closed") {
-          await audioEncoder.flush();
-          audioEncoder.close();
-        }
-        if (audioRecorder && audioRecorder.state !== "inactive") {
-          audioRecorder.stop();
-        }
-        await audioStopPromise;
-
-        let audioInfo = null;
-        if (!useAudioEncoder && audioChunks.length) {
-          const aBlob = new Blob(audioChunks, { type: audioRecorder.mimeType || "audio/mp4" });
-          if (aBlob.type.includes("mp4") || !aBlob.type) {
-            const aBuf = await aBlob.arrayBuffer();
-            audioInfo = extractAacFromMp4(aBuf);
-          }
-        }
-
-        const hasEncodedAudio = useAudioEncoder && audioChunksList.length > 0;
-        const hasFallbackAudio = !useAudioEncoder && audioInfo && audioInfo.frames.length > 0;
-        const hasAudio = hasEncodedAudio || hasFallbackAudio;
-        const { Muxer, ArrayBufferTarget } = mp4MuxerMod;
-        const muxerOpts = {
-          target: new ArrayBufferTarget(),
-          fastStart: "in-memory",
-          firstTimestampBehavior: "offset",
-          video: {
-            codec: "avc",
-            width: encoderWidth,
-            height: encoderHeight
-          }
-        };
-        if (hasEncodedAudio) {
-          muxerOpts.audio = {
-            codec: "aac",
-            numberOfChannels: 1,
-            sampleRate: audioCtx ? audioCtx.sampleRate : 48000
-          };
-        } else if (hasFallbackAudio) {
-          muxerOpts.audio = {
-            codec: "aac",
-            numberOfChannels: audioInfo.numberOfChannels,
-            sampleRate: audioInfo.sampleRate
-          };
-        }
-
-        const muxer = new Muxer(muxerOpts);
-        let prevVideoTs = -1;
-        for (let i = 0; i < videoChunksList.length; i++) {
-          const vc = videoChunksList[i];
-          const ts = Math.max(vc.timestamp, prevVideoTs + 1000);
-          prevVideoTs = ts;
-          const nextTs = i + 1 < videoChunksList.length ? Math.max(videoChunksList[i + 1].timestamp, ts + 1000) : Math.max(actualMs * 1000, ts + 1000);
-          const dur = Math.max(1000, nextTs - ts);
-          muxer.addVideoChunkRaw(vc.data, vc.type, ts, dur, vc.meta);
-        }
-
-        if (hasEncodedAudio) {
-          let prevAudioTs = -1;
-          for (let i = 0; i < audioChunksList.length; i++) {
-            const ac = audioChunksList[i];
-            const dur = Math.max(1000, ac.duration || 21333);
-            const ts = Math.max(ac.timestamp, prevAudioTs + 1000);
-            prevAudioTs = ts;
-            muxer.addAudioChunkRaw(ac.data, ac.type, ts, dur, ac.meta);
-          }
-        } else if (hasFallbackAudio) {
-          const maxUs = actualMs * 1000;
-          const startOffsetUs = audioStartPerf ? Math.max(0, Math.round((audioStartPerf - recStartPerf) * 1000)) : 0;
-          let tsUs = startOffsetUs;
-          const sr = audioInfo.sampleRate || 48000;
-          for (let i = 0; i < audioInfo.frames.length; i++) {
-            const f = audioInfo.frames[i];
-            const durUs = Math.round((f.dur / sr) * 1000000);
-            if (tsUs >= maxUs) break;
-            const meta = i === 0 && audioInfo.description ? {
-              decoderConfig: {
-                codec: "mp4a.40.2",
-                numberOfChannels: audioInfo.numberOfChannels,
-                sampleRate: sr,
-                description: audioInfo.description
-              }
-            } : undefined;
-            muxer.addAudioChunkRaw(f.data, "key", tsUs, durUs, meta);
-            tsUs += durUs;
-          }
-        }
-
-        muxer.finalize();
-        const finalBlob = new Blob([muxer.target.buffer], { type: "video/mp4" });
-        if (videoChunksList.length === 0 || finalBlob.size < 4096) {
-          throw new Error(`영상 프레임 인코딩 실패 (프레임 ${videoChunksList.length}개, 크기 ${finalBlob.size}B)`);
-        }
-        await showReviewWithBlob(finalBlob, "mp4", actualMs, true);
+        audioRecorderChunks = [];
+        const rec = new MediaRecorder(new MediaStream([track]), { mimeType: mime });
+        audioRecorder = rec;
+        audioRecorderMime = mime;
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) audioRecorderChunks.push(e.data); };
+        audioRecorderStartedAt = performance.now();
+        rec.start(200);
       } catch (e) {
-        console.error("Muxing error:", e);
-        alert("영상 저장 중 오류가 발생했어요: " + e.message);
-      } finally {
-        videoEncoder = null;
-        audioEncoder = null;
-        document.getElementById("busyPill").classList.remove("on");
+        audioRecorder = null;
       }
     }
 
-    function startFallbackMediaRecorder() {
-      fallbackChunks = [];
-      const opts = { videoBitsPerSecond: 8000000 };
-      if (MediaRecorder.isTypeSupported("video/mp4")) opts.mimeType = "video/mp4";
-      else if (MediaRecorder.isTypeSupported("video/webm")) opts.mimeType = "video/webm";
-      fallbackRecorder = new MediaRecorder(stream, opts);
-      fallbackRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) fallbackChunks.push(e.data); };
-      fallbackRecorder.onstop = () => {
-        const actualMs = Math.max(1000, performance.now() - recStartPerf);
-        const mime = (fallbackRecorder && fallbackRecorder.mimeType) || "video/mp4";
-        const ext = mime.includes("webm") ? "webm" : "mp4";
-        showReviewWithBlob(new Blob(fallbackChunks, { type: mime }), ext, actualMs);
-      };
-      fallbackRecorder.start(1000);
-      isRecording = true;
-      document.getElementById("recBtn").classList.add("recording");
-      document.getElementById("recBadge").classList.add("on");
-      recSec = 0;
-      recStartPerf = performance.now();
-      document.getElementById("recTime").textContent = "00:00";
-      recIv = setInterval(() => {
-        recSec = Math.floor((performance.now() - recStartPerf) / 1000);
-        const m = String(Math.floor(recSec / 60)).padStart(2, "0");
-        const s = String(recSec % 60).padStart(2, "0");
-        document.getElementById("recTime").textContent = `${m}:${s}`;
-      }, 1000);
-    }
-
-    function stopRecord() {
-      if (videoEncoder) {
-        stopWebCodecsRecord();
-      } else {
-        isRecording = false;
-        document.getElementById("recBtn").classList.remove("recording");
-        document.getElementById("recBadge").classList.remove("on");
-        if (recIv) clearInterval(recIv);
-        if (fallbackRecorder && fallbackRecorder.state !== "inactive") fallbackRecorder.stop();
-      }
-    }
-
-    async function showReviewWithBlob(blob, ext, actualMs, saveToLibrary = true, existingItem = null) {
-      const now = Date.now();
-      const item = existingItem || {
-        id: "rec_" + now,
-        createdAt: now,
-        filename: `selfcam_${now}.${ext}`,
-        durationMs: actualMs,
-        size: blob.size,
-        mime: blob.type || "video/mp4",
-        blob
-      };
-
-      if (saveToLibrary && !existingItem) {
-        await saveRecordingToDB(item);
-      }
-
-      currentRecording = item;
-      if (recordedBlobUrl) URL.revokeObjectURL(recordedBlobUrl);
-      recordedBlobUrl = URL.createObjectURL(item.blob);
-
-      const totalSec = Math.max(1, Math.round(item.durationMs / 1000));
-      const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
-      const ss = String(totalSec % 60).padStart(2, "0");
-      const mb = (item.size / (1024 * 1024)).toFixed(1);
-      const metaEl = document.getElementById("fileMeta");
-      metaEl.textContent = `${mm}:${ss} · ${mb}MB`;
-      document.getElementById("saveStatus").textContent = "보관함에 저장되어 있어 창을 닫아도 남아 있습니다.";
-
-      const rv = document.getElementById("reviewVideo");
-      rv.onloadedmetadata = () => {
-        if (isFinite(rv.duration) && rv.duration > 0) {
-          const d = Math.round(rv.duration);
-          const dm = String(Math.floor(d / 60)).padStart(2, "0");
-          const ds = String(d % 60).padStart(2, "0");
-          metaEl.textContent = `영상 ${dm}:${ds} · ${mb}MB`;
+    function stopAudioRecorder() {
+      return new Promise((resolve) => {
+        const rec = audioRecorder;
+        if (!rec || rec.state === "inactive") {
+          audioRecorder = null;
+          resolve();
+          return;
         }
-      };
-      rv.src = recordedBlobUrl;
-
-      document.getElementById("reviewModal").classList.add("open");
+        rec.onstop = () => {
+          audioRecorder = null;
+          resolve();
+        };
+        try { rec.stop(); } catch (e) {
+          audioRecorder = null;
+          resolve();
+        }
+      });
     }
 
-    async function shareOrSaveCurrent() {
-      if (!currentRecording) return;
-      const statusEl = document.getElementById("saveStatus");
-      const file = new File([currentRecording.blob], currentRecording.filename, { type: currentRecording.mime || "video/mp4" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    async function discardAudioRecorder() {
+      audioRecorderChunks = [];
+      await stopAudioRecorder();
+    }
+
+    function primeAudio() {
+      if (!stream || !stream.getAudioTracks().length) return;
+      if (audioDecision && audioDecision.kind === "recorder") {
+        startAudioRecorder();
+        return;
+      }
+      if (audioDecision && audioDecision.kind === "encoder") return;
+      if (audioPlanPromise) return;
+      const ctx = audioCtx;
+      audioPlanPromise = (async () => {
+        let plan = null;
+        if (ctx && typeof AudioEncoder === "function" && typeof AudioData === "function") {
+          try { plan = await pickAudioPlan(ctx); } catch (e) { plan = null; }
+        }
+        if (plan) audioDecision = { kind: "encoder", plan };
+        else {
+          audioDecision = { kind: "recorder" };
+          if (phase === "count" || phase === "arm" || phase === "rec") startAudioRecorder();
+        }
+        return audioDecision;
+      })();
+    }
+
+    function resampleMono(input, fromRate, toRate) {
+      if (fromRate === toRate) return new Float32Array(input);
+      const outLen = Math.max(1, Math.round(input.length * toRate / fromRate));
+      const out = new Float32Array(outLen);
+      const scale = input.length / outLen;
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * scale;
+        const i0 = Math.min(input.length - 1, Math.floor(pos));
+        const i1 = Math.min(input.length - 1, i0 + 1);
+        const frac = pos - i0;
+        out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+      }
+      return out;
+    }
+
+    function cloneMeta(meta) {
+      if (!meta || !meta.decoderConfig) return undefined;
+      const src = meta.decoderConfig;
+      const decoderConfig = { codec: src.codec };
+      if (src.description) decoderConfig.description = new Uint8Array(src.description);
+      if (src.codedWidth) decoderConfig.codedWidth = src.codedWidth;
+      if (src.codedHeight) decoderConfig.codedHeight = src.codedHeight;
+      if (src.sampleRate) decoderConfig.sampleRate = src.sampleRate;
+      if (src.numberOfChannels) decoderConfig.numberOfChannels = src.numberOfChannels;
+      return { decoderConfig };
+    }
+
+    function paintFrame() {
+      const vw = preview.videoWidth;
+      const vh = preview.videoHeight;
+      if (!vw || !vh || !encodeCtx) return false;
+      const w = encW;
+      const h = encH;
+      encodeCtx.fillStyle = "#10161C";
+      encodeCtx.fillRect(0, 0, w, h);
+      encodeCtx.save();
+      if (fitMirror) {
+        encodeCtx.translate(w, 0);
+        encodeCtx.scale(-1, 1);
+      }
+      if (fitCover) {
+        const target = w / h;
+        const source = vw / vh;
+        let sx = 0;
+        let sy = 0;
+        let sw = vw;
+        let sh = vh;
+        if (source > target) {
+          sw = vh * target;
+          sx = (vw - sw) / 2;
+        } else if (source < target) {
+          sh = vw / target;
+          sy = (vh - sh) / 2;
+        }
+        encodeCtx.drawImage(preview, sx, sy, sw, sh, 0, 0, w, h);
+      } else {
+        const scale = Math.min(w / vw, h / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        encodeCtx.drawImage(preview, 0, 0, vw, vh, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      }
+      encodeCtx.restore();
+      return true;
+    }
+
+    function encodeOneFrame() {
+      if (!videoEncoder || videoEncoder.state !== "configured") return;
+      if (videoEncoder.encodeQueueSize > 4) return;
+      let frame = null;
+      try {
+        if (!paintFrame()) return;
+        const timestamp = Math.max(0, Math.round((performance.now() - recStartPerf) * 1000));
+        frame = new VideoFrame(encodeCanvas, { timestamp });
+        videoEncoder.encode(frame, { keyFrame: frameIndex % 30 === 0 });
+        frameIndex += 1;
+      } catch (e) {
+        videoFailed = true;
+      } finally {
+        if (frame) frame.close();
+      }
+    }
+
+    function captureLoop(now) {
+      if (phase !== "rec") return;
+      if (!lastCapture || now - lastCapture >= 33) {
+        lastCapture = now;
+        encodeOneFrame();
+        if (videoFailed) {
+          stopRecord();
+          return;
+        }
+      }
+      recRaf = requestAnimationFrame(captureLoop);
+    }
+
+    function releaseAudioGraph() {
+      if (audioProc) {
+        audioProc.onaudioprocess = null;
+        try { audioProc.disconnect(); } catch (e) {}
+      }
+      if (audioSource) {
+        try { audioSource.disconnect(); } catch (e) {}
+      }
+      if (audioMute) {
+        try { audioMute.disconnect(); } catch (e) {}
+      }
+      audioProc = null;
+      audioSource = null;
+      audioMute = null;
+    }
+
+    async function startRecord() {
+      const gen = ++recGen;
+      setPhase("arm");
+      fitCover = cover;
+      fitMirror = mirrored;
+      const eff = effectiveRatio();
+      [encW, encH] = encodeSize(eff);
+      videoChunks = [];
+      audioChunks = [];
+      frameIndex = 0;
+      videoFailed = false;
+      audioPeak = 0;
+      audioMeasured = false;
+      sampleCursor = 0;
+      audioOriginSec = null;
+      fallbackRecorder = null;
+      if (typeof VideoEncoder === "function") {
         try {
-          await navigator.share({
-            files: [file],
-            title: currentRecording.filename
+          const config = await pickVideoConfig(encW, encH);
+          if (!config) throw new Error("no-codec");
+          if (gen !== recGen) return;
+          if (!encodeCanvas) encodeCanvas = document.createElement("canvas");
+          encodeCanvas.width = encW;
+          encodeCanvas.height = encH;
+          encodeCtx = encodeCanvas.getContext("2d", { alpha: false });
+          videoEncoder = new VideoEncoder({
+            output: (chunk, meta) => {
+              const data = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(data);
+              videoChunks.push({
+                data,
+                type: chunk.type === "key" ? "key" : "delta",
+                timestamp: chunk.timestamp,
+                duration: chunk.duration || 33333,
+                meta: cloneMeta(meta)
+              });
+            },
+            error: () => { videoFailed = true; }
           });
-          statusEl.textContent = "✅ 공유 창에서 '비디오 저장'을 누르면 사진첩에 저장됩니다.";
+          videoEncoder.configure(config);
+          const decision = stream.getAudioTracks().length
+            ? await (audioPlanPromise || Promise.resolve(audioDecision))
+            : null;
+          if (gen !== recGen) {
+            videoEncoder.close();
+            videoEncoder = null;
+            return;
+          }
+          if (decision && decision.kind === "encoder" && decision.plan && audioCtx) {
+            const plan = decision.plan;
+            inputRate = Math.round(audioCtx.sampleRate);
+            audioRate = plan.sampleRate;
+            audioFormat = plan.format;
+            audioMuxCodec = plan.mux;
+            audioChannels = 1;
+            const rate = audioRate;
+            const mux = audioMuxCodec;
+            audioEncoder = new AudioEncoder({
+              output: (chunk, meta) => {
+                const data = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(data);
+                audioChunks.push({
+                  data,
+                  type: chunk.type === "key" ? "key" : "delta",
+                  timestamp: chunk.timestamp,
+                  duration: chunk.duration || (mux === "opus" ? 20000 : Math.round(1024 / rate * 1e6)),
+                  meta: cloneMeta(meta)
+                });
+              },
+              error: () => {}
+            });
+            audioEncoder.configure({
+              codec: plan.codec,
+              sampleRate: plan.sampleRate,
+              numberOfChannels: 1,
+              bitrate: 128000
+            });
+            ensureAudioGraph();
+          } else if (stream.getAudioTracks().length) {
+            startAudioRecorder();
+          }
+          sampleCursor = 0;
+          audioOriginSec = null;
+          recStartPerf = performance.now();
+          lastCapture = recStartPerf;
+          setPhase("rec");
+          $("recTime").textContent = "00:00";
+          recTimer = setInterval(() => {
+            const sec = Math.max(0, Math.floor((performance.now() - recStartPerf) / 1000));
+            $("recTime").textContent = String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+          }, 250);
+          encodeOneFrame();
+          recRaf = requestAnimationFrame(captureLoop);
           return;
         } catch (e) {
-          if (e && e.name === "AbortError") {
-            statusEl.textContent = "저장이 취소되었어요. 보관함에는 그대로 남아 있습니다.";
+          if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
+          videoEncoder = null;
+          if (audioEncoder && audioEncoder.state !== "closed") audioEncoder.close();
+          audioEncoder = null;
+        }
+      }
+      if (gen !== recGen) return;
+      await startFallback();
+    }
+
+    async function startFallback() {
+      releaseAudioGraph();
+      await discardAudioRecorder();
+      fallbackChunks = [];
+      const options = { videoBitsPerSecond: quality === "4k" ? 8000000 : 4000000 };
+      if (MediaRecorder.isTypeSupported("video/mp4")) options.mimeType = "video/mp4";
+      else if (MediaRecorder.isTypeSupported("video/webm")) options.mimeType = "video/webm";
+      try {
+        fallbackRecorder = new MediaRecorder(stream, options);
+      } catch (e) {
+        setPhase("idle");
+        showLive("이 브라우저는 녹화를 지원하지 않습니다.");
+        return;
+      }
+      fallbackRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) fallbackChunks.push(e.data);
+      };
+      fallbackRecorder.onstop = async () => {
+        const elapsed = Math.max(1, performance.now() - recStartPerf);
+        const mime = fallbackRecorder.mimeType || "video/mp4";
+        const blob = new Blob(fallbackChunks, { type: mime });
+        await finishBlob(blob, elapsed, mime.includes("webm") ? "webm" : "mp4");
+      };
+      recStartPerf = performance.now();
+      fallbackRecorder.start(1000);
+      setPhase("rec");
+      $("recTime").textContent = "00:00";
+      recTimer = setInterval(() => {
+        const sec = Math.max(0, Math.floor((performance.now() - recStartPerf) / 1000));
+        $("recTime").textContent = String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+      }, 250);
+    }
+
+    async function flushEncoder(encoder) {
+      if (!encoder || encoder.state === "closed") return;
+      try {
+        if (encoder.state === "configured") await encoder.flush();
+      } catch (e) {}
+      if (encoder.state !== "closed") encoder.close();
+    }
+
+    function monotonic(chunks, fallbackDur) {
+      let prev = -1000;
+      return chunks.map((chunk) => {
+        let ts = Math.round(chunk.timestamp);
+        if (!Number.isFinite(ts) || ts < 0) ts = prev + 1000;
+        ts = Math.max(ts, prev + 1000);
+        prev = ts;
+        const duration = Math.max(1000, Math.round(chunk.duration || fallbackDur));
+        return { ...chunk, timestamp: ts, duration };
+      });
+    }
+
+    function boxAt(view, bytes, pos, end) {
+      if (pos + 8 > end) return null;
+      let size = view.getUint32(pos);
+      let header = 8;
+      if (size === 1) {
+        if (pos + 16 > end) return null;
+        size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+        header = 16;
+      } else if (size === 0) size = end - pos;
+      if (size < header || pos + size > end) return null;
+      return {
+        size,
+        header,
+        type: String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]),
+        body: pos + header,
+        end: pos + size
+      };
+    }
+
+    function extractAacFrames(buffer) {
+      const bytes = new Uint8Array(buffer);
+      const view = new DataView(buffer);
+      const frames = [];
+      let sampleRate = 48000;
+      let channels = 1;
+      let description = null;
+      let timescale = 48000;
+      let codec = "aac";
+      const containers = ["moov", "trak", "mdia", "minf", "stbl", "edts"];
+
+      function findEsds(start, end) {
+        for (let i = start; i + 2 < end; i++) {
+          if (bytes[i] !== 0x05) continue;
+          let p = i + 1;
+          let b = bytes[p++];
+          let len = b & 0x7f;
+          if (b & 0x80 && p < end) {
+            b = bytes[p++];
+            len = (len << 7) | (b & 0x7f);
+          }
+          if (len > 0 && len < 32 && p + len <= end) {
+            description = bytes.slice(p, p + len);
             return;
           }
         }
       }
-      downloadCurrentFile();
+
+      function walkInit(start, end) {
+        let pos = start;
+        while (pos + 8 <= end) {
+          const box = boxAt(view, bytes, pos, end);
+          if (!box) return;
+          if ((box.type === "mp4a" || box.type === "Opus") && box.body + 28 <= box.end) {
+            codec = box.type === "Opus" ? "opus" : "aac";
+            channels = view.getUint16(box.body + 16) || 1;
+            sampleRate = (view.getUint32(box.body + 24) >>> 16) || sampleRate;
+            walkInit(box.body + 28, box.end);
+          } else if (box.type === "dOps" && box.body + 11 <= box.end) {
+            codec = "opus";
+            const head = new Uint8Array(19);
+            head.set([79, 112, 117, 115, 72, 101, 97, 100, 1, bytes[box.body + 1] || 1]);
+            const headView = new DataView(head.buffer);
+            headView.setUint16(10, view.getUint16(box.body + 2), true);
+            headView.setUint32(12, view.getUint32(box.body + 4), true);
+            headView.setInt16(16, view.getInt16(box.body + 8), true);
+            head[18] = bytes[box.body + 10] || 0;
+            if (head[18] === 0) description = head;
+          } else if (box.type === "esds") {
+            findEsds(box.body, box.end);
+          } else if (box.type === "mdhd" && box.body + 16 <= box.end) {
+            const version = bytes[box.body];
+            const tsPos = version === 1 ? box.body + 20 : box.body + 12;
+            if (tsPos + 4 <= box.end) timescale = view.getUint32(tsPos) || timescale;
+          } else if (containers.includes(box.type)) {
+            walkInit(box.body, box.end);
+          }
+          pos = box.end;
+        }
+      }
+
+      function samplesFromTables() {
+        let stsz = null;
+        let stco = null;
+        let co64 = null;
+        let stsc = null;
+        let stts = null;
+        function walk(start, end) {
+          let pos = start;
+          while (pos + 8 <= end) {
+            const box = boxAt(view, bytes, pos, end);
+            if (!box) return;
+            if (box.type === "stsz") stsz = box;
+            else if (box.type === "stco") stco = box;
+            else if (box.type === "co64") co64 = box;
+            else if (box.type === "stsc") stsc = box;
+            else if (box.type === "stts") stts = box;
+            else if (containers.includes(box.type)) walk(box.body, box.end);
+            pos = box.end;
+          }
+        }
+        walk(0, bytes.length);
+        if (!stsz || (!stco && !co64)) return;
+        const fixed = view.getUint32(stsz.body + 4);
+        const count = view.getUint32(stsz.body + 8);
+        const sizes = [];
+        for (let i = 0; i < count; i++) sizes.push(fixed || view.getUint32(stsz.body + 12 + i * 4));
+        const offBox = stco || co64;
+        const offCount = view.getUint32(offBox.body + 4);
+        const offsets = [];
+        for (let i = 0; i < offCount; i++) {
+          offsets.push(stco ? view.getUint32(offBox.body + 8 + i * 4) : Number(view.getBigUint64(offBox.body + 8 + i * 8)));
+        }
+        const rows = [];
+        if (stsc) {
+          const n = view.getUint32(stsc.body + 4);
+          for (let i = 0; i < n; i++) {
+            const p = stsc.body + 8 + i * 12;
+            rows.push({ first: view.getUint32(p), per: view.getUint32(p + 4) });
+          }
+        }
+        const deltas = [];
+        if (stts) {
+          const n = view.getUint32(stts.body + 4);
+          for (let i = 0; i < n; i++) {
+            const p = stts.body + 8 + i * 8;
+            deltas.push({ n: view.getUint32(p), d: view.getUint32(p + 4) });
+          }
+        }
+        let sample = 0;
+        let time = 0;
+        let deltaI = 0;
+        let deltaLeft = deltas.length ? deltas[0].n : 0;
+        for (let c = 0; c < offsets.length && sample < sizes.length; c++) {
+          let per = 1;
+          for (const row of rows) if (row.first <= c + 1) per = row.per;
+          let offset = offsets[c];
+          for (let k = 0; k < per && sample < sizes.length; k++) {
+            const size = sizes[sample];
+            const delta = deltas.length ? deltas[deltaI].d : Math.round(timescale * 1024 / sampleRate);
+            const durationUs = Math.max(1, Math.round(delta / timescale * 1e6));
+            if (size > 0 && offset + size <= bytes.length) frames.push({ data: bytes.slice(offset, offset + size), time, durationUs });
+            time += delta;
+            offset += size;
+            sample += 1;
+            if (deltas.length) {
+              deltaLeft -= 1;
+              if (deltaLeft <= 0 && deltaI + 1 < deltas.length) {
+                deltaI += 1;
+                deltaLeft = deltas[deltaI].n;
+              }
+            }
+          }
+        }
+      }
+
+      function samplesFromFragments() {
+        let pos = 0;
+        while (pos + 8 <= bytes.length) {
+          const box = boxAt(view, bytes, pos, bytes.length);
+          if (!box) return;
+          if (box.type === "moof") {
+            let inner = box.body;
+            while (inner + 8 <= box.end) {
+              const child = boxAt(view, bytes, inner, box.end);
+              if (!child) break;
+              if (child.type === "traf") readTraf(child.body, child.end, pos);
+              inner = child.end;
+            }
+          }
+          pos = box.end;
+        }
+      }
+
+      function readTraf(start, end, moofPos) {
+        let baseTime = 0;
+        let defaultDur = Math.round(timescale * 1024 / sampleRate);
+        let defaultSize = 0;
+        const truns = [];
+        let inner = start;
+        while (inner + 8 <= end) {
+          const box = boxAt(view, bytes, inner, end);
+          if (!box) break;
+          if (box.type === "tfhd" && box.body + 8 <= box.end) {
+            const flags = view.getUint32(box.body) & 0xffffff;
+            let p = box.body + 8;
+            if (flags & 0x01) p += 8;
+            if (flags & 0x02) p += 4;
+            if (flags & 0x08 && p + 4 <= box.end) { defaultDur = view.getUint32(p); p += 4; }
+            if (flags & 0x10 && p + 4 <= box.end) { defaultSize = view.getUint32(p); p += 4; }
+          } else if (box.type === "tfdt" && box.body + 8 <= box.end) {
+            baseTime = bytes[box.body] === 1 ? Number(view.getBigUint64(box.body + 4)) : view.getUint32(box.body + 4);
+          } else if (box.type === "trun") truns.push(box);
+          inner = box.end;
+        }
+        for (const trun of truns) {
+          const flags = view.getUint32(trun.body) & 0xffffff;
+          const count = view.getUint32(trun.body + 4);
+          let p = trun.body + 8;
+          let dataOffset = 0;
+          if (flags & 0x001) { dataOffset = view.getInt32(p); p += 4; }
+          if (flags & 0x004) p += 4;
+          const samples = [];
+          for (let i = 0; i < count; i++) {
+            let dur = defaultDur;
+            let size = defaultSize;
+            if (flags & 0x100 && p + 4 <= trun.end) { dur = view.getUint32(p); p += 4; }
+            if (flags & 0x200 && p + 4 <= trun.end) { size = view.getUint32(p); p += 4; }
+            if (flags & 0x400 && p + 4 <= trun.end) p += 4;
+            if (flags & 0x800 && p + 4 <= trun.end) p += 4;
+            samples.push({ dur, size });
+          }
+          let offset = moofPos + dataOffset;
+          let time = baseTime;
+          for (const sample of samples) {
+            const durationUs = Math.max(1, Math.round((sample.dur || defaultDur) / timescale * 1e6));
+            if (sample.size > 0 && offset >= 0 && offset + sample.size <= bytes.length) {
+              frames.push({ data: bytes.slice(offset, offset + sample.size), time, durationUs });
+            }
+            offset += sample.size;
+            time += sample.dur || defaultDur;
+          }
+          baseTime = time;
+        }
+      }
+
+      walkInit(0, bytes.length);
+      samplesFromTables();
+      if (!frames.length) samplesFromFragments();
+      return { frames, sampleRate, channels, description, timescale, codec };
     }
 
-    function downloadCurrentFile() {
-      if (!currentRecording || !recordedBlobUrl) return;
+    async function takeRecorderAudio() {
+      await stopAudioRecorder();
+      if (!audioRecorderChunks.length) return [];
+      const blob = new Blob(audioRecorderChunks, { type: audioRecorderMime || "audio/mp4" });
+      audioRecorderChunks = [];
+      let parsed;
+      try { parsed = extractAacFrames(await blob.arrayBuffer()); } catch (e) { return []; }
+      if (!parsed.frames.length) return [];
+      audioRate = parsed.sampleRate || audioRate;
+      audioChannels = parsed.channels || 1;
+      audioMuxCodec = parsed.codec === "opus" ? "opus" : "aac";
+      const leadUs = Math.round((recStartPerf - audioRecorderStartedAt) * 1e3);
+      const scale = parsed.timescale || parsed.sampleRate || audioRate;
+      const description = parsed.description;
+      const codecName = audioMuxCodec === "opus" ? "opus" : "mp4a.40.2";
+      return parsed.frames.flatMap((frame) => {
+        const startUs = Math.round(frame.time / scale * 1e6) - leadUs;
+        if (startUs + frame.durationUs <= 0) return [];
+        const meta = description ? {
+          decoderConfig: {
+            codec: codecName,
+            description,
+            sampleRate: audioRate,
+            numberOfChannels: audioChannels
+          }
+        } : undefined;
+        return [{
+          data: frame.data,
+          type: "key",
+          timestamp: Math.max(0, startUs),
+          duration: frame.durationUs,
+          meta
+        }];
+      });
+    }
+
+    function audioReport(chunkCount) {
+      const micOk = !!(stream && stream.getAudioTracks().length);
+      const silent = audioMeasured && micOk && chunkCount > 0 && audioPeak < 0.0008;
+      const note = `${micOk ? "mic OK" : "mic 없음"} / audio chunks ${chunkCount}${silent ? " · 무음" : ""}`;
+      return { micOk, audioChunkCount: chunkCount, audioSilent: silent, audioNote: note };
+    }
+
+    async function stopRecord() {
+      if (phase !== "rec" && phase !== "arm") return;
+      const usingFallback = !!(fallbackRecorder && fallbackRecorder.state !== "inactive");
+      const wall = Math.max(0, performance.now() - recStartPerf);
+      setPhase("busy");
+      if (recRaf) cancelAnimationFrame(recRaf);
+      if (recTimer) clearInterval(recTimer);
+      releaseAudioGraph();
+      if (usingFallback) {
+        await discardAudioRecorder();
+        fallbackRecorder.stop();
+        return;
+      }
+      const vEnc = videoEncoder;
+      const aEnc = audioEncoder;
+      videoEncoder = null;
+      audioEncoder = null;
+      try {
+        await flushEncoder(vEnc);
+        await flushEncoder(aEnc);
+        if (!audioChunks.length) {
+          const recovered = await takeRecorderAudio();
+          audioChunks.push(...recovered);
+        } else {
+          audioRecorderChunks = [];
+          await stopAudioRecorder();
+        }
+        if (!videoChunks.length || videoFailed) {
+          throw new Error(`프레임 ${videoChunks.length}개`);
+        }
+        const video = monotonic(videoChunks, 33333);
+        const audioDur = audioMuxCodec === "opus" ? 20000 : Math.round(1024 / audioRate * 1e6);
+        const audio = audioChunks.length ? monotonic(audioChunks, audioDur) : [];
+        const muxer = new Muxer({
+          target: new ArrayBufferTarget(),
+          fastStart: "in-memory",
+          firstTimestampBehavior: "cross-track-offset",
+          video: { codec: "avc", width: encW, height: encH },
+          audio: audio.length ? { codec: audioMuxCodec, numberOfChannels: audioChannels, sampleRate: audioRate } : undefined
+        });
+        const events = [
+          ...video.map((chunk) => ({ kind: "v", chunk })),
+          ...audio.map((chunk) => ({ kind: "a", chunk }))
+        ].sort((a, b) => a.chunk.timestamp - b.chunk.timestamp);
+        for (const event of events) {
+          const c = event.chunk;
+          if (event.kind === "v") muxer.addVideoChunkRaw(c.data, c.type, c.timestamp, c.duration, c.meta);
+          else muxer.addAudioChunkRaw(c.data, c.type, c.timestamp, c.duration, c.meta);
+        }
+        muxer.finalize();
+        const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+        await finishBlob(blob, wall, "mp4", audioReport(audio.length));
+      } catch (e) {
+        setPhase("idle");
+        showLive("영상을 만들지 못했습니다. " + (e && e.message ? e.message : "한 번 더 녹화해 보세요."));
+      }
+    }
+
+    function inspectMp4(buffer) {
+      const bytes = new Uint8Array(buffer);
+      const view = new DataView(buffer);
+      const result = { ftyp: false, videoSamples: 0, audioSamples: 0 };
+      if (bytes.length < 12) return result;
+      result.ftyp = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) === "ftyp";
+      const typeAt = (pos) => String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]);
+      const findHandler = (start, end) => {
+        let pos = start;
+        while (pos + 8 <= end) {
+          let size = view.getUint32(pos);
+          let header = 8;
+          if (size === 1) {
+            if (pos + 16 > end) break;
+            size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+            header = 16;
+          } else if (size === 0) size = end - pos;
+          if (size < header || pos + size > end) break;
+          const type = typeAt(pos);
+          const body = pos + header;
+          const boxEnd = pos + size;
+          if (type === "hdlr" && body + 12 <= boxEnd) {
+            return String.fromCharCode(bytes[body + 8], bytes[body + 9], bytes[body + 10], bytes[body + 11]);
+          }
+          if (type === "mdia" || type === "minf" || type === "moov" || type === "trak" || type === "edts") {
+            const found = findHandler(body, boxEnd);
+            if (found) return found;
+          }
+          pos = boxEnd;
+        }
+        return "";
+      };
+      const countSamples = (start, end) => {
+        let pos = start;
+        let count = 0;
+        while (pos + 8 <= end) {
+          let size = view.getUint32(pos);
+          let header = 8;
+          if (size === 1) {
+            if (pos + 16 > end) break;
+            size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+            header = 16;
+          } else if (size === 0) size = end - pos;
+          if (size < header || pos + size > end) break;
+          const type = typeAt(pos);
+          const body = pos + header;
+          const boxEnd = pos + size;
+          if (type === "stsz" && body + 12 <= boxEnd) count += view.getUint32(body + 8);
+          else if (type === "mdia" || type === "minf" || type === "stbl" || type === "moov") count += countSamples(body, boxEnd);
+          pos = boxEnd;
+        }
+        return count;
+      };
+      let pos = 0;
+      const end = bytes.length;
+      while (pos + 8 <= end) {
+        let size = view.getUint32(pos);
+        let header = 8;
+        if (size === 1) {
+          if (pos + 16 > end) break;
+          size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+          header = 16;
+        } else if (size === 0) size = end - pos;
+        if (size < header || pos + size > end) break;
+        const type = typeAt(pos);
+        const body = pos + header;
+        const boxEnd = pos + size;
+        if (type === "moov") {
+          let inner = body;
+          while (inner + 8 <= boxEnd) {
+            let innerSize = view.getUint32(inner);
+            let innerHeader = 8;
+            if (innerSize === 1) {
+              if (inner + 16 > boxEnd) break;
+              innerSize = view.getUint32(inner + 8) * 4294967296 + view.getUint32(inner + 12);
+              innerHeader = 16;
+            } else if (innerSize === 0) innerSize = boxEnd - inner;
+            if (innerSize < innerHeader || inner + innerSize > boxEnd) break;
+            if (typeAt(inner) === "trak") {
+              const trakBody = inner + innerHeader;
+              const trakEnd = inner + innerSize;
+              const handler = findHandler(trakBody, trakEnd);
+              const samples = countSamples(trakBody, trakEnd);
+              if (handler === "vide") result.videoSamples += samples;
+              if (handler === "soun") result.audioSamples += samples;
+            }
+            inner += innerSize;
+          }
+        }
+        pos = boxEnd;
+      }
+      return result;
+    }
+
+    function probeBlob(blob) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(blob);
+        const video = document.createElement("video");
+        video.preload = "auto";
+        video.muted = true;
+        video.playsInline = true;
+        const finish = (ok) => {
+          const duration = Number.isFinite(video.duration) ? video.duration : 0;
+          resolve({
+            ok: ok && video.videoWidth > 0 && duration > 0,
+            duration,
+            width: video.videoWidth || 0,
+            height: video.videoHeight || 0
+          });
+          URL.revokeObjectURL(url);
+        };
+        const timer = setTimeout(() => finish(false), 5000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          finish(true);
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          finish(false);
+        };
+        video.src = url;
+      });
+    }
+
+    async function finishBlob(blob, wallMs, ext, report) {
+      try {
+        const buf = await blob.arrayBuffer();
+        const info = ext === "mp4" ? inspectMp4(buf) : { ftyp: true, videoSamples: 1, audioSamples: 0 };
+        const sane = blob.size >= 4096 && (ext !== "mp4" || (info.ftyp && info.videoSamples >= 1));
+        const play = sane ? await probeBlob(blob) : { ok: false, duration: 0, width: 0, height: 0 };
+        if (!sane || !play.ok) {
+          setPhase("idle");
+          const frames = ext === "mp4" ? info.videoSamples : 0;
+          showLive(`저장하지 않았습니다. 영상 프레임 ${frames}개, 파일 ${blob.size}바이트입니다. 한 번 더 녹화해 보세요.`);
+          return;
+        }
+        let heard = report || audioReport(info.audioSamples || 0);
+        if (ext === "mp4" && (info.audioSamples || 0) === 0) {
+          heard = {
+            micOk: heard.micOk,
+            audioChunkCount: 0,
+            audioSilent: false,
+            audioNote: `${heard.micOk ? "mic OK" : "mic 없음"} / audio chunks 0`
+          };
+        }
+        const now = Date.now();
+        const item = {
+          id: "rec_" + now,
+          createdAt: now,
+          filename: fileName(now, ext),
+          durationMs: Math.round(play.duration * 1000) || wallMs,
+          size: blob.size,
+          mime: blob.type || (ext === "webm" ? "video/webm" : "video/mp4"),
+          width: play.width,
+          height: play.height,
+          frames: info.videoSamples,
+          micOk: heard.micOk,
+          audioChunkCount: heard.audioChunkCount,
+          audioSilent: !!heard.audioSilent,
+          audioNote: heard.audioNote,
+          blob
+        };
+        await saveTake(item);
+        setPhase("idle");
+        await openReview(item, true);
+      } catch (e) {
+        setPhase("idle");
+        showLive("영상을 보관함에 넣지 못했습니다. 한 번 더 녹화해 보세요.");
+      }
+    }
+
+    function fileName(ts, ext) {
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, "0");
+      return `selfcam_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+    }
+
+    function openDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function listTakes() {
+      const db = await openDb();
+      return new Promise((resolve) => {
+        const tx = db.transaction(STORE, "readonly");
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => {
+          const rows = (req.result || []).sort((a, b) => b.createdAt - a.createdAt);
+          resolve(rows);
+        };
+        req.onerror = () => resolve([]);
+      });
+    }
+
+    async function saveTake(item) {
+      try { navigator.storage?.persist?.(); } catch (e) {}
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).put(item);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      const all = await listTakes();
+      if (all.length > MAX_TAKES) {
+        await new Promise((resolve) => {
+          const tx = db.transaction(STORE, "readwrite");
+          const store = tx.objectStore(STORE);
+          all.slice(MAX_TAKES).forEach((old) => store.delete(old.id));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      }
+      await refreshCount();
+    }
+
+    async function deleteTake(id) {
+      const db = await openDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      await refreshCount();
+    }
+
+    async function refreshCount() {
+      try {
+        const rows = await listTakes();
+        $("btnLibrary").textContent = `보관함 (${rows.length})`;
+        return rows;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function clock(ms) {
+      const sec = Math.max(0, Math.round((ms || 0) / 1000));
+      return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+    }
+
+    function fillFacts(item) {
+      const box = $("fileMeta");
+      box.replaceChildren();
+      [clock(item.durationMs), (item.size / 1048576).toFixed(1) + "MB", item.width && item.height ? `${item.width}×${item.height}` : "", item.frames ? item.frames + "프레임" : ""]
+        .filter(Boolean)
+        .forEach((text) => {
+          const span = document.createElement("span");
+          span.textContent = text;
+          box.appendChild(span);
+        });
+    }
+
+    async function openReview(item, justSaved) {
+      current = item;
+      if (reviewUrl) URL.revokeObjectURL(reviewUrl);
+      reviewUrl = URL.createObjectURL(item.blob);
+      const video = $("reviewVideo");
+      video.src = reviewUrl;
+      fillFacts(item);
+      const chunks = Number.isInteger(item.audioChunkCount) ? item.audioChunkCount : null;
+      const bad = chunks === 0 || item.audioSilent;
+      $("audioReport").textContent = item.audioNote || (chunks === null ? "" : `audio chunks ${chunks}`);
+      $("audioReport").classList.toggle("warn", bad);
+      const status = $("saveStatus");
+      if (justSaved && bad) {
+        status.textContent = "경고: 소리가 들어가지 않아 이 촬영은 정상으로 보지 않습니다. 영상만 보관했습니다.";
+        status.classList.add("warn");
+      } else if (justSaved) {
+        status.textContent = "보관함에 저장했습니다.";
+        status.classList.remove("warn");
+      } else {
+        status.textContent = "";
+        status.classList.remove("warn");
+      }
+      $("librarySheet").hidden = true;
+      $("reviewSheet").hidden = false;
+    }
+
+    function closeReview() {
+      $("reviewSheet").hidden = true;
+      const video = $("reviewVideo");
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      if (reviewUrl) URL.revokeObjectURL(reviewUrl);
+      reviewUrl = "";
+    }
+
+    async function shareItem(item) {
+      const file = new File([item.blob], item.filename, { type: item.mime || "video/mp4" });
+      const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          return "공유 창에서 비디오 저장을 누르면 사진첩에 들어갑니다.";
+        } catch (e) {
+          if (e && e.name === "AbortError") return "저장을 멈추었습니다. 보관함에는 남아 있습니다.";
+          if (ios) return "사진첩으로 보내지 못했습니다. 파일로 받기를 눌러 보세요.";
+        }
+      }
+      if (ios) return "이 브라우저는 사진첩 저장을 열지 못했습니다. 파일로 받기를 눌러 보세요.";
+      downloadItem(item);
+      return "파일 받기를 시작했습니다.";
+    }
+
+    function downloadItem(item) {
+      const url = URL.createObjectURL(item.blob);
       const a = document.createElement("a");
-      a.href = recordedBlobUrl;
-      a.download = currentRecording.filename;
+      a.href = url;
+      a.download = item.filename;
       document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
-      document.getElementById("saveStatus").textContent = "📥 파일 다운로드를 시작했어요. (아이폰 사진첩은 '사진첩 저장'을 권장해요)";
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
-    function closeReviewModal() {
-      document.getElementById("reviewModal").classList.remove("open");
-      const rv = document.getElementById("reviewVideo");
-      rv.pause();
-      rv.src = "";
-      if (recordedBlobUrl) {
-        URL.revokeObjectURL(recordedBlobUrl);
-        recordedBlobUrl = null;
-      }
-    }
-
-    async function deleteCurrentRecording() {
-      if (currentRecording) {
-        await deleteRecordingFromDB(currentRecording.id);
-        currentRecording = null;
-      }
-      closeReviewModal();
+    function whenLabel(ts) {
+      const d = new Date(ts);
+      return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     }
 
     async function openLibrary() {
-      const list = await refreshLibraryCount();
-      const box = document.getElementById("libraryList");
-      if (!list.length) {
-        box.innerHTML = `<div style="text-align:center; padding:24px; color:#A1A1AA; font-size:13.5px;">아직 보관된 영상이 없습니다.<br>촬영을 마치면 자동으로 여기에 저장됩니다.</div>`;
+      const rows = await refreshCount();
+      const list = $("libraryList");
+      list.replaceChildren();
+      if (!rows.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        empty.textContent = "아직 찍은 영상이 없습니다. 녹화를 끝내면 여기에 남습니다.";
+        list.appendChild(empty);
       } else {
-        box.innerHTML = "";
-        for (const item of list) {
+        rows.forEach((item) => {
           const row = document.createElement("div");
-          row.className = "lib-item";
-          const dt = new Date(item.createdAt);
-          const dateStr = `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
-          const sec = Math.max(1, Math.round((item.durationMs || 0) / 1000));
-          const durStr = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
-          const mbStr = ((item.size || 0) / (1024 * 1024)).toFixed(1) + "MB";
-
-          row.innerHTML = `
-            <div class="lib-info">
-              <div class="lib-title">${dateStr} 촬영</div>
-              <div class="lib-sub">길이 ${durStr} · ${mbStr}</div>
-            </div>
-            <div class="lib-btns">
-              <button class="mini-btn" data-act="open">열기/저장</button>
-              <button class="mini-btn" data-act="del">삭제</button>
-            </div>
-          `;
-          row.querySelector('[data-act="open"]').onclick = () => {
-            closeLibrary();
-            showReviewWithBlob(item.blob, "mp4", item.durationMs, false, item);
-          };
-          row.querySelector('[data-act="del"]').onclick = async () => {
-            await deleteRecordingFromDB(item.id);
+          row.className = "lib-row";
+          const title = document.createElement("strong");
+          title.textContent = whenLabel(item.createdAt);
+          const facts = document.createElement("div");
+          facts.className = "facts";
+          [clock(item.durationMs), ((item.size || 0) / 1048576).toFixed(1) + "MB"].forEach((text) => {
+            const span = document.createElement("span");
+            span.textContent = text;
+            facts.appendChild(span);
+          });
+          const actions = document.createElement("div");
+          actions.className = "lib-actions";
+          const play = document.createElement("button");
+          play.type = "button";
+          play.className = "linkish";
+          play.textContent = "재생";
+          play.addEventListener("click", () => {
+            openReview(item, false);
+            $("reviewVideo").play().catch(() => {});
+          });
+          const save = document.createElement("button");
+          save.type = "button";
+          save.className = "linkish";
+          save.textContent = "사진첩에 저장";
+          save.addEventListener("click", async () => {
+            $("libraryStatus").textContent = await shareItem(item);
+          });
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "linkish danger";
+          del.textContent = "삭제";
+          del.addEventListener("click", async () => {
+            await deleteTake(item.id);
+            if (current && current.id === item.id) {
+              current = null;
+              closeReview();
+            }
             openLibrary();
-          };
-          box.appendChild(row);
-        }
+          });
+          actions.append(play, save, del);
+          row.append(title, facts, actions);
+          list.appendChild(row);
+        });
       }
-      document.getElementById("libraryModal").classList.add("open");
+      $("libraryStatus").textContent = "";
+      $("librarySheet").hidden = false;
     }
 
-    function closeLibrary() {
-      document.getElementById("libraryModal").classList.remove("open");
-    }
+    $("btnStart").addEventListener("click", openCamera);
+    $("btnRatio").addEventListener("click", () => {
+      if (phase !== "idle") return;
+      const order = ["auto", "9-16", "16-9"];
+      ratioMode = order[(order.indexOf(ratioMode) + 1) % order.length];
+      applyFrame();
+    });
+    $("btnQuality").addEventListener("click", async () => {
+      if (phase !== "idle") return;
+      quality = quality === "hd" ? "4k" : "hd";
+      applyFrame();
+      if (stream) await openCamera();
+    });
+    $("btnMirror").addEventListener("click", () => {
+      if (phase !== "idle") return;
+      mirrored = !mirrored;
+      applyFrame();
+    });
+    $("btnFit").addEventListener("click", () => {
+      if (phase !== "idle") return;
+      cover = !cover;
+      applyFrame();
+    });
+    $("btnLibrary").addEventListener("click", openLibrary);
+    $("btnScroll").addEventListener("click", () => setScroll(!scrollOn));
+    $("btnReset").addEventListener("click", () => {
+      setScroll(false);
+      visor.scrollTop = 0;
+    });
+    $("btnEdit").addEventListener("click", () => {
+      $("scriptSection").scrollIntoView({ behavior: "smooth", block: "start" });
+      scriptInput.focus();
+    });
+    $("speedRange").addEventListener("input", syncType);
+    $("sizeRange").addEventListener("input", syncType);
+    recBtn.addEventListener("click", onShutter);
+    scriptInput.addEventListener("input", syncScript);
+    $("btnShare").addEventListener("click", async () => {
+      if (!current) return;
+      $("saveStatus").textContent = await shareItem(current);
+    });
+    $("btnDownload").addEventListener("click", () => {
+      if (!current) return;
+      downloadItem(current);
+      $("saveStatus").textContent = "파일 받기를 시작했습니다.";
+    });
+    $("btnDelete").addEventListener("click", async () => {
+      if (!current) return;
+      await deleteTake(current.id);
+      current = null;
+      closeReview();
+    });
+    $("btnClose").addEventListener("click", closeReview);
+    $("btnCloseLibrary").addEventListener("click", () => { $("librarySheet").hidden = true; });
+    $("reviewSheet").addEventListener("click", (e) => { if (e.target === $("reviewSheet")) closeReview(); });
+    $("librarySheet").addEventListener("click", (e) => { if (e.target === $("librarySheet")) $("librarySheet").hidden = true; });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (!$("reviewSheet").hidden) closeReview();
+      else $("librarySheet").hidden = true;
+    });
+    window.addEventListener("resize", () => { if (phase === "idle") applyFrame(); });
+    window.addEventListener("orientationchange", () => { if (phase === "idle") applyFrame(); });
 
-    window.addEventListener("resize", applyRatio);
-    window.addEventListener("orientationchange", applyRatio);
-    applyRatio();
-    refreshLibraryCount();
+    scriptInput.value = readSavedScript();
+    syncScript();
+    syncType();
+    applyFrame();
+    refreshCount();
   </script>
 </body>
 </html>
