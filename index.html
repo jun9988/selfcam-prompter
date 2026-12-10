@@ -621,7 +621,26 @@
       else stopRecord();
     }
 
-    function buildMirroredStream() {
+    function createFreshAudioStream(srcStream) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const tracks = srcStream.getAudioTracks();
+      if (!AudioCtx || !tracks.length) return { audioTracks: tracks, cleanup: () => {} };
+      try {
+        const actx = new AudioCtx();
+        if (actx.state === "suspended") actx.resume();
+        const src = actx.createMediaStreamSource(new MediaStream(tracks));
+        const dest = actx.createMediaStreamDestination();
+        src.connect(dest);
+        return {
+          audioTracks: dest.stream.getAudioTracks(),
+          cleanup: () => { try { actx.close(); } catch (e) {} }
+        };
+      } catch (e) {
+        return { audioTracks: tracks, cleanup: () => {} };
+      }
+    }
+
+    function buildMirroredStream(audioTracks) {
       const vw = preview.videoWidth || 1080;
       const vh = preview.videoHeight || 1920;
       // Cap canvas at 1080p so iOS Safari never drops frames while mirroring
@@ -654,7 +673,7 @@
       const canvasStream = mirrorCanvas.captureStream();
       const out = new MediaStream();
       canvasStream.getVideoTracks().forEach(t => out.addTrack(t));
-      stream.getAudioTracks().forEach(t => out.addTrack(t));
+      audioTracks.forEach(t => out.addTrack(t));
       out._stopDraw = () => {
         running = false;
         if (mirrorRaf) cancelAnimationFrame(mirrorRaf);
@@ -664,11 +683,20 @@
 
     function startRecord() {
       chunks = [];
+      const freshAudio = createFreshAudioStream(stream);
       if (isMirrored) {
-        recordStream = buildMirroredStream();
+        recordStream = buildMirroredStream(freshAudio.audioTracks);
       } else {
-        recordStream = stream;
+        const out = new MediaStream();
+        stream.getVideoTracks().forEach(t => out.addTrack(t));
+        freshAudio.audioTracks.forEach(t => out.addTrack(t));
+        recordStream = out;
       }
+      const prevStop = recordStream._stopDraw;
+      recordStream._stopDraw = () => {
+        if (prevStop) prevStop();
+        freshAudio.cleanup();
+      };
 
       const bps = quality === "4k" && !isMirrored ? 16000000 : 8000000;
       const opts = { videoBitsPerSecond: bps };
