@@ -476,6 +476,7 @@
     let rafId = null;
     let lastTs = 0;
     let recSec = 0;
+    let recStartPerf = 0;
     let recIv = null;
 
     // Default sample script
@@ -614,7 +615,12 @@
     function startRecord() {
       chunks = [];
       const opts = { videoBitsPerSecond: quality === "4k" ? 28000000 : 12000000 };
-      const types = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+      const types = [
+        "video/mp4;codecs=avc1,mp4a.40.2",
+        "video/mp4",
+        "video/webm;codecs=vp9,opus",
+        "video/webm"
+      ];
       for (const t of types) {
         if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) {
           opts.mimeType = t;
@@ -624,15 +630,17 @@
       recorder = new MediaRecorder(stream, opts);
       recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       recorder.onstop = openReviewModal;
-      recorder.start(1000);
+      // 단일 청크로 녹화해 iOS WebKit 분할 타임스탬프 오류 방지
+      recorder.start();
 
       isRecording = true;
       document.getElementById("recBtn").classList.add("recording");
       document.getElementById("recBadge").classList.add("on");
       recSec = 0;
+      recStartPerf = performance.now();
       document.getElementById("recTime").textContent = "00:00";
       recIv = setInterval(() => {
-        recSec += 1;
+        recSec = Math.floor((performance.now() - recStartPerf) / 1000);
         const m = String(Math.floor(recSec / 60)).padStart(2, "0");
         const s = String(recSec % 60).padStart(2, "0");
         document.getElementById("recTime").textContent = `${m}:${s}`;
@@ -647,15 +655,164 @@
       if (recorder && recorder.state !== "inactive") recorder.stop();
     }
 
-    function openReviewModal() {
+    // MP4 / fMP4 길이(mvhd/tkhd/mdhd/mehd) 및 첫 tfdt 오프셋(수천 분 버그) 보정
+    function fixMp4DurationBuffer(buf, actualMs) {
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      const len = buf.byteLength;
+      const actualSec = Math.max(0.1, actualMs / 1000);
+
+      function boxType(off) {
+        return String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+      }
+      function readU64(off) {
+        const hi = view.getUint32(off);
+        const lo = view.getUint32(off + 4);
+        return hi * 4294967296 + lo;
+      }
+      function writeU64(off, val) {
+        const v = Math.max(0, Math.round(val));
+        const hi = Math.floor(v / 4294967296);
+        const lo = v >>> 0;
+        view.setUint32(off, hi);
+        view.setUint32(off + 4, lo);
+      }
+
+      const containerTypes = new Set(["moov", "trak", "mdia", "mvex", "moof", "traf"]);
+      let movieTimescale = 1000;
+      const trackTimescales = {};
+      const tfdtBaseOffsets = {};
+
+      function walk(start, end, ctx) {
+        let pos = start;
+        while (pos + 8 <= end) {
+          let size = view.getUint32(pos);
+          const type = boxType(pos);
+          let hdr = 8;
+          if (size === 1) {
+            if (pos + 16 > end) break;
+            size = readU64(pos + 8);
+            hdr = 16;
+          } else if (size === 0) {
+            size = end - pos;
+          }
+          if (size < hdr || pos + size > end) break;
+          const body = pos + hdr;
+          const boxEnd = pos + size;
+
+          if (type === "mvhd" && body + 20 <= boxEnd) {
+            const ver = view.getUint8(body);
+            const tsOff = ver === 1 ? body + 20 : body + 12;
+            const durOff = ver === 1 ? body + 24 : body + 16;
+            if (durOff + (ver === 1 ? 8 : 4) <= boxEnd) {
+              const ts = view.getUint32(tsOff) || 1000;
+              movieTimescale = ts;
+              const curDur = ver === 1 ? readU64(durOff) : view.getUint32(durOff);
+              const curSec = curDur / ts;
+              if (!curDur || Math.abs(curSec - actualSec) > Math.max(3, actualSec * 0.2)) {
+                const fixed = Math.round(actualSec * ts);
+                if (ver === 1) writeU64(durOff, fixed);
+                else view.setUint32(durOff, Math.min(0xFFFFFFFF, fixed));
+              }
+            }
+          } else if (type === "tkhd" && body + 24 <= boxEnd) {
+            const ver = view.getUint8(body);
+            const idOff = ver === 1 ? body + 20 : body + 12;
+            const durOff = ver === 1 ? body + 28 : body + 20;
+            if (durOff + (ver === 1 ? 8 : 4) <= boxEnd) {
+              ctx.trackId = view.getUint32(idOff);
+              const curDur = ver === 1 ? readU64(durOff) : view.getUint32(durOff);
+              const curSec = curDur / movieTimescale;
+              if (!curDur || Math.abs(curSec - actualSec) > Math.max(3, actualSec * 0.2)) {
+                const fixed = Math.round(actualSec * movieTimescale);
+                if (ver === 1) writeU64(durOff, fixed);
+                else view.setUint32(durOff, Math.min(0xFFFFFFFF, fixed));
+              }
+            }
+          } else if (type === "mdhd" && body + 20 <= boxEnd) {
+            const ver = view.getUint8(body);
+            const tsOff = ver === 1 ? body + 20 : body + 12;
+            const durOff = ver === 1 ? body + 24 : body + 16;
+            if (durOff + (ver === 1 ? 8 : 4) <= boxEnd) {
+              const ts = view.getUint32(tsOff) || 1000;
+              if (ctx.trackId != null) trackTimescales[ctx.trackId] = ts;
+              const curDur = ver === 1 ? readU64(durOff) : view.getUint32(durOff);
+              const curSec = curDur / ts;
+              if (!curDur || Math.abs(curSec - actualSec) > Math.max(3, actualSec * 0.2)) {
+                const fixed = Math.round(actualSec * ts);
+                if (ver === 1) writeU64(durOff, fixed);
+                else view.setUint32(durOff, Math.min(0xFFFFFFFF, fixed));
+              }
+            }
+          } else if (type === "mehd" && body + 8 <= boxEnd) {
+            const ver = view.getUint8(body);
+            const durOff = body + 4;
+            if (durOff + (ver === 1 ? 8 : 4) <= boxEnd) {
+              const curDur = ver === 1 ? readU64(durOff) : view.getUint32(durOff);
+              const curSec = curDur / movieTimescale;
+              if (!curDur || Math.abs(curSec - actualSec) > Math.max(3, actualSec * 0.2)) {
+                const fixed = Math.round(actualSec * movieTimescale);
+                if (ver === 1) writeU64(durOff, fixed);
+                else view.setUint32(durOff, Math.min(0xFFFFFFFF, fixed));
+              }
+            }
+          } else if (type === "tfhd" && body + 8 <= boxEnd) {
+            ctx.fragTrackId = view.getUint32(body + 4);
+          } else if (type === "tfdt" && body + 8 <= boxEnd) {
+            const ver = view.getUint8(body);
+            const tid = ctx.fragTrackId || 0;
+            const ts = trackTimescales[tid] || 1000;
+            const decodeTime = ver === 1 ? (body + 12 <= boxEnd ? readU64(body + 4) : 0) : view.getUint32(body + 4);
+            if (!(tid in tfdtBaseOffsets)) {
+              // 첫 프레임 타임스탬프가 5초 이상 점프(시스템 업타임 유입)했으면 0 기준으로 보정
+              tfdtBaseOffsets[tid] = decodeTime > ts * 5 ? decodeTime : 0;
+            }
+            const base = tfdtBaseOffsets[tid];
+            if (base > 0) {
+              const corrected = Math.max(0, decodeTime - base);
+              if (ver === 1 && body + 12 <= boxEnd) writeU64(body + 4, corrected);
+              else if (ver === 0) view.setUint32(body + 4, Math.min(0xFFFFFFFF, corrected));
+            }
+          } else if (containerTypes.has(type)) {
+            walk(body, boxEnd, type === "trak" || type === "traf" ? { ...ctx } : ctx);
+          }
+
+          pos = boxEnd;
+        }
+      }
+
+      try {
+        walk(0, len, {});
+      } catch (e) {
+        console.warn("MP4 header fix skipped:", e);
+      }
+      return buf;
+    }
+
+    async function openReviewModal() {
+      const actualMs = Math.max(1000, performance.now() - recStartPerf);
       const mime = (recorder && recorder.mimeType) || "video/mp4";
       const ext = mime.includes("webm") ? "webm" : "mp4";
-      const blob = new Blob(chunks, { type: mime });
+      let blob = new Blob(chunks, { type: mime });
+
+      if (!mime.includes("webm") && blob.size > 64) {
+        try {
+          const buf = await blob.arrayBuffer();
+          const fixedBuf = fixMp4DurationBuffer(buf, actualMs);
+          blob = new Blob([fixedBuf], { type: mime });
+        } catch (e) {
+          console.warn("Duration fix error:", e);
+        }
+      }
+
       if (recordedBlobUrl) URL.revokeObjectURL(recordedBlobUrl);
       recordedBlobUrl = URL.createObjectURL(blob);
 
+      const totalSec = Math.max(1, Math.round(actualMs / 1000));
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
+      const ss = String(totalSec % 60).padStart(2, "0");
       const mb = (blob.size / (1024 * 1024)).toFixed(1);
-      document.getElementById("fileMeta").textContent = `${recSec}초 · ${mb}MB`;
+      document.getElementById("fileMeta").textContent = `${mm}:${ss} · ${mb}MB`;
 
       const rv = document.getElementById("reviewVideo");
       rv.src = recordedBlobUrl;
