@@ -377,6 +377,14 @@
       font-size: 13.5px;
       font-weight: 500;
     }
+    .audio-report {
+      margin: 8px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--metal);
+    }
+    .audio-report.warn, .status.warn { color: var(--danger); }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .actions button, .linkish {
       border: 0;
@@ -488,6 +496,7 @@
       </div>
       <div class="facts" id="fileMeta"></div>
       <video class="review-video" id="reviewVideo" controls playsinline></video>
+      <p class="audio-report" id="audioReport"></p>
       <p class="status" id="saveStatus"></p>
       <div class="actions">
         <button type="button" class="primary" id="btnShare">사진첩에 저장</button>
@@ -554,11 +563,23 @@ let recRaf = 0;
     let audioChunks = [];
     let frameIndex = 0;
     let videoFailed = false;
-let sampleCursor = 0;
-  let audioOriginSec = null;
-  let audioRate = 48000;
-  let inputRate = 48000;
-  let audioMissing = false;
+    let sampleCursor = 0;
+    let audioOriginSec = null;
+    let audioRate = 48000;
+    let inputRate = 48000;
+    let audioFormat = "f32-planar";
+    let audioMuxCodec = "aac";
+    let audioChannels = 1;
+    let audioPeak = 0;
+    let audioMeasured = false;
+    let fitCover = true;
+    let fitMirror = true;
+    let audioPlanPromise = null;
+    let audioDecision = null;
+    let audioRecorder = null;
+    let audioRecorderChunks = [];
+    let audioRecorderStartedAt = 0;
+    let audioRecorderMime = "";
     let current = null;
     let reviewUrl = "";
     let fallbackRecorder = null;
@@ -655,6 +676,8 @@ let sampleCursor = 0;
     }
 
     async function openCamera() {
+      releaseAudioGraph();
+      await discardAudioRecorder();
       const err = $("errMsg");
       err.textContent = "";
       showLive("");
@@ -666,7 +689,12 @@ let sampleCursor = 0;
         height: { ideal: shortSide },
         frameRate: { ideal: 30, max: 30 }
       };
-      const audio = { echoCancellation: true, noiseSuppression: true, channelCount: 1 };
+      const audio = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 1 }
+      };
       let next = null;
       let micNote = "";
       try {
@@ -708,6 +736,60 @@ let sampleCursor = 0;
       }
       if (audioCtx.state === "suspended") audioCtx.resume();
       return audioCtx;
+    }
+
+    function ensureAudioGraph() {
+      const track = stream && stream.getAudioTracks()[0];
+      if (!track || !audioCtx || audioProc) return;
+      audioSource = audioCtx.createMediaStreamSource(new MediaStream([track]));
+      audioProc = audioCtx.createScriptProcessor(2048, 1, 1);
+      audioMute = audioCtx.createGain();
+      audioMute.gain.value = 0;
+      audioProc.onaudioprocess = (ev) => {
+        if (phase !== "rec" || !audioEncoder || audioEncoder.state !== "configured") return;
+        audioMeasured = true;
+        const input = ev.inputBuffer.getChannelData(0);
+        for (let i = 0; i < input.length; i += 16) {
+          const amp = Math.abs(input[i]);
+          if (amp > audioPeak) audioPeak = amp;
+        }
+        const frames = input.length;
+        if (audioOriginSec === null) audioOriginSec = (performance.now() - recStartPerf) / 1000;
+        const timestamp = Math.max(0, Math.round((audioOriginSec + sampleCursor / inputRate) * 1e6));
+        const pcm = resampleMono(input, inputRate, audioRate);
+        encodePcm(pcm, timestamp);
+        sampleCursor += frames;
+      };
+      audioSource.connect(audioProc);
+      audioProc.connect(audioMute);
+      audioMute.connect(audioCtx.destination);
+    }
+
+    function encodePcm(pcm, timestamp) {
+      const make = (format) => new AudioData({
+        format,
+        sampleRate: audioRate,
+        numberOfFrames: pcm.length,
+        numberOfChannels: 1,
+        timestamp,
+        data: pcm
+      });
+      let data = null;
+      try {
+        data = make(audioFormat);
+        audioEncoder.encode(data);
+      } catch (e) {
+        if (data) data.close();
+        data = null;
+        if (audioFormat !== "f32") {
+          audioFormat = "f32";
+          try {
+            data = make("f32");
+            audioEncoder.encode(data);
+          } catch (e2) {}
+        }
+      }
+      if (data) data.close();
     }
 
     function tickScroll(now) {
@@ -763,6 +845,7 @@ let sampleCursor = 0;
       hideCount();
       recGen += 1;
       setPhase("idle");
+      if (audioDecision && audioDecision.kind === "recorder") discardAudioRecorder();
     }
 
     function onShutter() {
@@ -782,6 +865,8 @@ let sampleCursor = 0;
         return;
       }
       if (phase === "busy") return;
+      ensureAudioGraph();
+      primeAudio();
       showLive("");
       beginCountdown();
     }
@@ -805,22 +890,159 @@ let sampleCursor = 0;
       return null;
     }
 
-    async function pickAudioConfig(preferred) {
-      if (typeof AudioEncoder !== "function" || typeof AudioData !== "function") return null;
-      const rates = [preferred, 48000, 44100, 32000, 24000, 22050, 16000].filter((rate, index, list) => list.indexOf(rate) === index);
-      for (const sampleRate of rates) {
-        const config = {
-          codec: "mp4a.40.2",
+    async function encoderSupports(codec, sampleRate) {
+      try {
+        const res = await AudioEncoder.isConfigSupported({
+          codec,
           sampleRate,
           numberOfChannels: 1,
           bitrate: 128000
+        });
+        return !!(res && res.supported);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function trialEncode(config, format) {
+      return new Promise((resolve) => {
+        let enc = null;
+        let count = 0;
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { if (enc && enc.state !== "closed") enc.close(); } catch (e) {}
+          resolve(ok);
         };
+        const timer = setTimeout(() => finish(false), 800);
         try {
-          const supported = await AudioEncoder.isConfigSupported(config);
-          if (supported && supported.supported) return config;
-        } catch (e) {}
+          enc = new AudioEncoder({
+            output: () => { count += 1; },
+            error: () => finish(false)
+          });
+          enc.configure({
+            codec: config.codec,
+            sampleRate: config.sampleRate,
+            numberOfChannels: 1,
+            bitrate: 128000
+          });
+          const pcm = new Float32Array(2048);
+          pcm[0] = 0.2;
+          const data = new AudioData({
+            format,
+            sampleRate: config.sampleRate,
+            numberOfFrames: pcm.length,
+            numberOfChannels: 1,
+            timestamp: 0,
+            data: pcm
+          });
+          enc.encode(data);
+          data.close();
+          enc.flush().then(() => finish(count > 0)).catch(() => finish(false));
+        } catch (e) {
+          finish(false);
+        }
+      });
+    }
+
+    async function pickAudioPlan(ctx) {
+      const rate = Math.round(ctx.sampleRate);
+      const aacRates = [rate, 48000, 44100, 32000, 24000, 16000].filter((value, index, list) => value && list.indexOf(value) === index);
+      for (const sampleRate of aacRates) {
+        const supported = await encoderSupports("mp4a.40.2", sampleRate);
+        if (!supported && sampleRate !== rate) continue;
+        const config = { codec: "mp4a.40.2", sampleRate, mux: "aac" };
+        for (const format of ["f32-planar", "f32"]) {
+          if (await trialEncode(config, format)) return { ...config, format };
+        }
+      }
+      const opusRates = [rate, 48000].filter((value, index, list) => value && list.indexOf(value) === index);
+      for (const sampleRate of opusRates) {
+        if (!(await encoderSupports("opus", sampleRate))) continue;
+        const config = { codec: "opus", sampleRate, mux: "opus" };
+        for (const format of ["f32-planar", "f32"]) {
+          if (await trialEncode(config, format)) return { ...config, format };
+        }
       }
       return null;
+    }
+
+    function audioRecorderType() {
+      if (typeof MediaRecorder !== "function") return "";
+      const types = ["audio/mp4", "audio/mp4;codecs=mp4a.40.2"];
+      for (const type of types) {
+        try { if (MediaRecorder.isTypeSupported(type)) return type; } catch (e) {}
+      }
+      return "";
+    }
+
+    function startAudioRecorder() {
+      if (audioRecorder && audioRecorder.state === "recording") return;
+      if (audioDecision && audioDecision.kind === "encoder") return;
+      const track = stream && stream.getAudioTracks()[0];
+      const mime = audioRecorderType();
+      if (!track || !mime) return;
+      releaseAudioGraph();
+      try {
+        audioRecorderChunks = [];
+        const rec = new MediaRecorder(new MediaStream([track]), { mimeType: mime });
+        audioRecorder = rec;
+        audioRecorderMime = mime;
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) audioRecorderChunks.push(e.data); };
+        audioRecorderStartedAt = performance.now();
+        rec.start(200);
+      } catch (e) {
+        audioRecorder = null;
+      }
+    }
+
+    function stopAudioRecorder() {
+      return new Promise((resolve) => {
+        const rec = audioRecorder;
+        if (!rec || rec.state === "inactive") {
+          audioRecorder = null;
+          resolve();
+          return;
+        }
+        rec.onstop = () => {
+          audioRecorder = null;
+          resolve();
+        };
+        try { rec.stop(); } catch (e) {
+          audioRecorder = null;
+          resolve();
+        }
+      });
+    }
+
+    async function discardAudioRecorder() {
+      audioRecorderChunks = [];
+      await stopAudioRecorder();
+    }
+
+    function primeAudio() {
+      if (!stream || !stream.getAudioTracks().length) return;
+      if (audioDecision && audioDecision.kind === "recorder") {
+        startAudioRecorder();
+        return;
+      }
+      if (audioDecision && audioDecision.kind === "encoder") return;
+      if (audioPlanPromise) return;
+      const ctx = audioCtx;
+      audioPlanPromise = (async () => {
+        let plan = null;
+        if (ctx && typeof AudioEncoder === "function" && typeof AudioData === "function") {
+          try { plan = await pickAudioPlan(ctx); } catch (e) { plan = null; }
+        }
+        if (plan) audioDecision = { kind: "encoder", plan };
+        else {
+          audioDecision = { kind: "recorder" };
+          if (phase === "count" || phase === "arm" || phase === "rec") startAudioRecorder();
+        }
+        return audioDecision;
+      })();
     }
 
     function resampleMono(input, fromRate, toRate) {
@@ -859,11 +1081,11 @@ let sampleCursor = 0;
       encodeCtx.fillStyle = "#10161C";
       encodeCtx.fillRect(0, 0, w, h);
       encodeCtx.save();
-      if (mirrored) {
+      if (fitMirror) {
         encodeCtx.translate(w, 0);
         encodeCtx.scale(-1, 1);
       }
-      if (cover) {
+      if (fitCover) {
         const target = w / h;
         const source = vw / vh;
         let sx = 0;
@@ -918,41 +1140,6 @@ let sampleCursor = 0;
       recRaf = requestAnimationFrame(captureLoop);
     }
 
-    function connectAudio(gen) {
-      const track = stream.getAudioTracks()[0];
-      if (!track || !audioEncoder) return;
-      const ctx = audioCtx;
-      audioSource = ctx.createMediaStreamSource(new MediaStream([track]));
-      audioProc = ctx.createScriptProcessor(2048, 1, 1);
-      audioMute = ctx.createGain();
-      audioMute.gain.value = 0;
-      sampleCursor = 0;
-      audioOriginSec = null;
-      audioProc.onaudioprocess = (ev) => {
-        if (gen !== recGen || phase !== "rec" || !audioEncoder || audioEncoder.state !== "configured") return;
-        const input = ev.inputBuffer.getChannelData(0);
-        const frames = input.length;
-        const rate = inputRate;
-        if (audioOriginSec === null) audioOriginSec = (performance.now() - recStartPerf) / 1000;
-        const timestamp = Math.max(0, Math.round((audioOriginSec + sampleCursor / rate) * 1e6));
-        const pcm = resampleMono(input, rate, audioRate);
-        const data = new AudioData({
-          format: "f32",
-          sampleRate: audioRate,
-          numberOfFrames: pcm.length,
-          numberOfChannels: 1,
-          timestamp,
-          data: pcm
-        });
-        try { audioEncoder.encode(data); } catch (e) {}
-        data.close();
-        sampleCursor += frames;
-      };
-      audioSource.connect(audioProc);
-      audioProc.connect(audioMute);
-      audioMute.connect(ctx.destination);
-    }
-
     function releaseAudioGraph() {
       if (audioProc) {
         audioProc.onaudioprocess = null;
@@ -972,13 +1159,18 @@ let sampleCursor = 0;
     async function startRecord() {
       const gen = ++recGen;
       setPhase("arm");
+      fitCover = cover;
+      fitMirror = mirrored;
       const eff = effectiveRatio();
       [encW, encH] = encodeSize(eff);
       videoChunks = [];
       audioChunks = [];
       frameIndex = 0;
       videoFailed = false;
-      audioMissing = false;
+      audioPeak = 0;
+      audioMeasured = false;
+      sampleCursor = 0;
+      audioOriginSec = null;
       fallbackRecorder = null;
       if (typeof VideoEncoder === "function") {
         try {
@@ -1004,16 +1196,23 @@ let sampleCursor = 0;
             error: () => { videoFailed = true; }
           });
           videoEncoder.configure(config);
-          const ctx = audioCtx || armAudio();
-          const audioConfig = ctx && stream.getAudioTracks().length ? await pickAudioConfig(Math.round(ctx.sampleRate)) : null;
+          const decision = stream.getAudioTracks().length
+            ? await (audioPlanPromise || Promise.resolve(audioDecision))
+            : null;
           if (gen !== recGen) {
             videoEncoder.close();
             videoEncoder = null;
             return;
           }
-          if (audioConfig && ctx) {
-            inputRate = Math.round(ctx.sampleRate);
-            audioRate = audioConfig.sampleRate;
+          if (decision && decision.kind === "encoder" && decision.plan && audioCtx) {
+            const plan = decision.plan;
+            inputRate = Math.round(audioCtx.sampleRate);
+            audioRate = plan.sampleRate;
+            audioFormat = plan.format;
+            audioMuxCodec = plan.mux;
+            audioChannels = 1;
+            const rate = audioRate;
+            const mux = audioMuxCodec;
             audioEncoder = new AudioEncoder({
               output: (chunk, meta) => {
                 const data = new Uint8Array(chunk.byteLength);
@@ -1022,14 +1221,24 @@ let sampleCursor = 0;
                   data,
                   type: chunk.type === "key" ? "key" : "delta",
                   timestamp: chunk.timestamp,
-                  duration: chunk.duration || Math.round(1024 / audioRate * 1e6),
+                  duration: chunk.duration || (mux === "opus" ? 20000 : Math.round(1024 / rate * 1e6)),
                   meta: cloneMeta(meta)
                 });
               },
               error: () => {}
             });
-            audioEncoder.configure(audioConfig);
+            audioEncoder.configure({
+              codec: plan.codec,
+              sampleRate: plan.sampleRate,
+              numberOfChannels: 1,
+              bitrate: 128000
+            });
+            ensureAudioGraph();
+          } else if (stream.getAudioTracks().length) {
+            startAudioRecorder();
           }
+          sampleCursor = 0;
+          audioOriginSec = null;
           recStartPerf = performance.now();
           lastCapture = recStartPerf;
           setPhase("rec");
@@ -1038,9 +1247,7 @@ let sampleCursor = 0;
             const sec = Math.max(0, Math.floor((performance.now() - recStartPerf) / 1000));
             $("recTime").textContent = String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
           }, 250);
-          audioMissing = !audioEncoder && stream.getAudioTracks().length > 0;
           encodeOneFrame();
-          if (audioEncoder) connectAudio(gen);
           recRaf = requestAnimationFrame(captureLoop);
           return;
         } catch (e) {
@@ -1051,10 +1258,12 @@ let sampleCursor = 0;
         }
       }
       if (gen !== recGen) return;
-      startFallback();
+      await startFallback();
     }
 
-    function startFallback() {
+    async function startFallback() {
+      releaseAudioGraph();
+      await discardAudioRecorder();
       fallbackChunks = [];
       const options = { videoBitsPerSecond: quality === "4k" ? 8000000 : 4000000 };
       if (MediaRecorder.isTypeSupported("video/mp4")) options.mimeType = "video/mp4";
@@ -1105,6 +1314,280 @@ let sampleCursor = 0;
       });
     }
 
+    function boxAt(view, bytes, pos, end) {
+      if (pos + 8 > end) return null;
+      let size = view.getUint32(pos);
+      let header = 8;
+      if (size === 1) {
+        if (pos + 16 > end) return null;
+        size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+        header = 16;
+      } else if (size === 0) size = end - pos;
+      if (size < header || pos + size > end) return null;
+      return {
+        size,
+        header,
+        type: String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]),
+        body: pos + header,
+        end: pos + size
+      };
+    }
+
+    function extractAacFrames(buffer) {
+      const bytes = new Uint8Array(buffer);
+      const view = new DataView(buffer);
+      const frames = [];
+      let sampleRate = 48000;
+      let channels = 1;
+      let description = null;
+      let timescale = 48000;
+      let codec = "aac";
+      const containers = ["moov", "trak", "mdia", "minf", "stbl", "edts"];
+
+      function findEsds(start, end) {
+        for (let i = start; i + 2 < end; i++) {
+          if (bytes[i] !== 0x05) continue;
+          let p = i + 1;
+          let b = bytes[p++];
+          let len = b & 0x7f;
+          if (b & 0x80 && p < end) {
+            b = bytes[p++];
+            len = (len << 7) | (b & 0x7f);
+          }
+          if (len > 0 && len < 32 && p + len <= end) {
+            description = bytes.slice(p, p + len);
+            return;
+          }
+        }
+      }
+
+      function walkInit(start, end) {
+        let pos = start;
+        while (pos + 8 <= end) {
+          const box = boxAt(view, bytes, pos, end);
+          if (!box) return;
+          if ((box.type === "mp4a" || box.type === "Opus") && box.body + 28 <= box.end) {
+            codec = box.type === "Opus" ? "opus" : "aac";
+            channels = view.getUint16(box.body + 16) || 1;
+            sampleRate = (view.getUint32(box.body + 24) >>> 16) || sampleRate;
+            walkInit(box.body + 28, box.end);
+          } else if (box.type === "dOps" && box.body + 11 <= box.end) {
+            codec = "opus";
+            const head = new Uint8Array(19);
+            head.set([79, 112, 117, 115, 72, 101, 97, 100, 1, bytes[box.body + 1] || 1]);
+            const headView = new DataView(head.buffer);
+            headView.setUint16(10, view.getUint16(box.body + 2), true);
+            headView.setUint32(12, view.getUint32(box.body + 4), true);
+            headView.setInt16(16, view.getInt16(box.body + 8), true);
+            head[18] = bytes[box.body + 10] || 0;
+            if (head[18] === 0) description = head;
+          } else if (box.type === "esds") {
+            findEsds(box.body, box.end);
+          } else if (box.type === "mdhd" && box.body + 16 <= box.end) {
+            const version = bytes[box.body];
+            const tsPos = version === 1 ? box.body + 20 : box.body + 12;
+            if (tsPos + 4 <= box.end) timescale = view.getUint32(tsPos) || timescale;
+          } else if (containers.includes(box.type)) {
+            walkInit(box.body, box.end);
+          }
+          pos = box.end;
+        }
+      }
+
+      function samplesFromTables() {
+        let stsz = null;
+        let stco = null;
+        let co64 = null;
+        let stsc = null;
+        let stts = null;
+        function walk(start, end) {
+          let pos = start;
+          while (pos + 8 <= end) {
+            const box = boxAt(view, bytes, pos, end);
+            if (!box) return;
+            if (box.type === "stsz") stsz = box;
+            else if (box.type === "stco") stco = box;
+            else if (box.type === "co64") co64 = box;
+            else if (box.type === "stsc") stsc = box;
+            else if (box.type === "stts") stts = box;
+            else if (containers.includes(box.type)) walk(box.body, box.end);
+            pos = box.end;
+          }
+        }
+        walk(0, bytes.length);
+        if (!stsz || (!stco && !co64)) return;
+        const fixed = view.getUint32(stsz.body + 4);
+        const count = view.getUint32(stsz.body + 8);
+        const sizes = [];
+        for (let i = 0; i < count; i++) sizes.push(fixed || view.getUint32(stsz.body + 12 + i * 4));
+        const offBox = stco || co64;
+        const offCount = view.getUint32(offBox.body + 4);
+        const offsets = [];
+        for (let i = 0; i < offCount; i++) {
+          offsets.push(stco ? view.getUint32(offBox.body + 8 + i * 4) : Number(view.getBigUint64(offBox.body + 8 + i * 8)));
+        }
+        const rows = [];
+        if (stsc) {
+          const n = view.getUint32(stsc.body + 4);
+          for (let i = 0; i < n; i++) {
+            const p = stsc.body + 8 + i * 12;
+            rows.push({ first: view.getUint32(p), per: view.getUint32(p + 4) });
+          }
+        }
+        const deltas = [];
+        if (stts) {
+          const n = view.getUint32(stts.body + 4);
+          for (let i = 0; i < n; i++) {
+            const p = stts.body + 8 + i * 8;
+            deltas.push({ n: view.getUint32(p), d: view.getUint32(p + 4) });
+          }
+        }
+        let sample = 0;
+        let time = 0;
+        let deltaI = 0;
+        let deltaLeft = deltas.length ? deltas[0].n : 0;
+        for (let c = 0; c < offsets.length && sample < sizes.length; c++) {
+          let per = 1;
+          for (const row of rows) if (row.first <= c + 1) per = row.per;
+          let offset = offsets[c];
+          for (let k = 0; k < per && sample < sizes.length; k++) {
+            const size = sizes[sample];
+            const delta = deltas.length ? deltas[deltaI].d : Math.round(timescale * 1024 / sampleRate);
+            const durationUs = Math.max(1, Math.round(delta / timescale * 1e6));
+            if (size > 0 && offset + size <= bytes.length) frames.push({ data: bytes.slice(offset, offset + size), time, durationUs });
+            time += delta;
+            offset += size;
+            sample += 1;
+            if (deltas.length) {
+              deltaLeft -= 1;
+              if (deltaLeft <= 0 && deltaI + 1 < deltas.length) {
+                deltaI += 1;
+                deltaLeft = deltas[deltaI].n;
+              }
+            }
+          }
+        }
+      }
+
+      function samplesFromFragments() {
+        let pos = 0;
+        while (pos + 8 <= bytes.length) {
+          const box = boxAt(view, bytes, pos, bytes.length);
+          if (!box) return;
+          if (box.type === "moof") {
+            let inner = box.body;
+            while (inner + 8 <= box.end) {
+              const child = boxAt(view, bytes, inner, box.end);
+              if (!child) break;
+              if (child.type === "traf") readTraf(child.body, child.end, pos);
+              inner = child.end;
+            }
+          }
+          pos = box.end;
+        }
+      }
+
+      function readTraf(start, end, moofPos) {
+        let baseTime = 0;
+        let defaultDur = Math.round(timescale * 1024 / sampleRate);
+        let defaultSize = 0;
+        const truns = [];
+        let inner = start;
+        while (inner + 8 <= end) {
+          const box = boxAt(view, bytes, inner, end);
+          if (!box) break;
+          if (box.type === "tfhd" && box.body + 8 <= box.end) {
+            const flags = view.getUint32(box.body) & 0xffffff;
+            let p = box.body + 8;
+            if (flags & 0x01) p += 8;
+            if (flags & 0x02) p += 4;
+            if (flags & 0x08 && p + 4 <= box.end) { defaultDur = view.getUint32(p); p += 4; }
+            if (flags & 0x10 && p + 4 <= box.end) { defaultSize = view.getUint32(p); p += 4; }
+          } else if (box.type === "tfdt" && box.body + 8 <= box.end) {
+            baseTime = bytes[box.body] === 1 ? Number(view.getBigUint64(box.body + 4)) : view.getUint32(box.body + 4);
+          } else if (box.type === "trun") truns.push(box);
+          inner = box.end;
+        }
+        for (const trun of truns) {
+          const flags = view.getUint32(trun.body) & 0xffffff;
+          const count = view.getUint32(trun.body + 4);
+          let p = trun.body + 8;
+          let dataOffset = 0;
+          if (flags & 0x001) { dataOffset = view.getInt32(p); p += 4; }
+          if (flags & 0x004) p += 4;
+          const samples = [];
+          for (let i = 0; i < count; i++) {
+            let dur = defaultDur;
+            let size = defaultSize;
+            if (flags & 0x100 && p + 4 <= trun.end) { dur = view.getUint32(p); p += 4; }
+            if (flags & 0x200 && p + 4 <= trun.end) { size = view.getUint32(p); p += 4; }
+            if (flags & 0x400 && p + 4 <= trun.end) p += 4;
+            if (flags & 0x800 && p + 4 <= trun.end) p += 4;
+            samples.push({ dur, size });
+          }
+          let offset = moofPos + dataOffset;
+          let time = baseTime;
+          for (const sample of samples) {
+            const durationUs = Math.max(1, Math.round((sample.dur || defaultDur) / timescale * 1e6));
+            if (sample.size > 0 && offset >= 0 && offset + sample.size <= bytes.length) {
+              frames.push({ data: bytes.slice(offset, offset + sample.size), time, durationUs });
+            }
+            offset += sample.size;
+            time += sample.dur || defaultDur;
+          }
+          baseTime = time;
+        }
+      }
+
+      walkInit(0, bytes.length);
+      samplesFromTables();
+      if (!frames.length) samplesFromFragments();
+      return { frames, sampleRate, channels, description, timescale, codec };
+    }
+
+    async function takeRecorderAudio() {
+      await stopAudioRecorder();
+      if (!audioRecorderChunks.length) return [];
+      const blob = new Blob(audioRecorderChunks, { type: audioRecorderMime || "audio/mp4" });
+      audioRecorderChunks = [];
+      let parsed;
+      try { parsed = extractAacFrames(await blob.arrayBuffer()); } catch (e) { return []; }
+      if (!parsed.frames.length) return [];
+      audioRate = parsed.sampleRate || audioRate;
+      audioChannels = parsed.channels || 1;
+      audioMuxCodec = parsed.codec === "opus" ? "opus" : "aac";
+      const leadUs = Math.round((recStartPerf - audioRecorderStartedAt) * 1e3);
+      const scale = parsed.timescale || parsed.sampleRate || audioRate;
+      const description = parsed.description;
+      const codecName = audioMuxCodec === "opus" ? "opus" : "mp4a.40.2";
+      return parsed.frames.flatMap((frame) => {
+        const startUs = Math.round(frame.time / scale * 1e6) - leadUs;
+        if (startUs + frame.durationUs <= 0) return [];
+        const meta = description ? {
+          decoderConfig: {
+            codec: codecName,
+            description,
+            sampleRate: audioRate,
+            numberOfChannels: audioChannels
+          }
+        } : undefined;
+        return [{
+          data: frame.data,
+          type: "key",
+          timestamp: Math.max(0, startUs),
+          duration: frame.durationUs,
+          meta
+        }];
+      });
+    }
+
+    function audioReport(chunkCount) {
+      const micOk = !!(stream && stream.getAudioTracks().length);
+      const silent = audioMeasured && micOk && chunkCount > 0 && audioPeak < 0.0008;
+      const note = `${micOk ? "mic OK" : "mic 없음"} / audio chunks ${chunkCount}${silent ? " · 무음" : ""}`;
+      return { micOk, audioChunkCount: chunkCount, audioSilent: silent, audioNote: note };
+    }
+
     async function stopRecord() {
       if (phase !== "rec" && phase !== "arm") return;
       const usingFallback = !!(fallbackRecorder && fallbackRecorder.state !== "inactive");
@@ -1114,6 +1597,7 @@ let sampleCursor = 0;
       if (recTimer) clearInterval(recTimer);
       releaseAudioGraph();
       if (usingFallback) {
+        await discardAudioRecorder();
         fallbackRecorder.stop();
         return;
       }
@@ -1124,17 +1608,25 @@ let sampleCursor = 0;
       try {
         await flushEncoder(vEnc);
         await flushEncoder(aEnc);
+        if (!audioChunks.length) {
+          const recovered = await takeRecorderAudio();
+          audioChunks.push(...recovered);
+        } else {
+          audioRecorderChunks = [];
+          await stopAudioRecorder();
+        }
         if (!videoChunks.length || videoFailed) {
           throw new Error(`프레임 ${videoChunks.length}개`);
         }
         const video = monotonic(videoChunks, 33333);
-        const audio = audioChunks.length ? monotonic(audioChunks, Math.round(1024 / audioRate * 1e6)) : [];
+        const audioDur = audioMuxCodec === "opus" ? 20000 : Math.round(1024 / audioRate * 1e6);
+        const audio = audioChunks.length ? monotonic(audioChunks, audioDur) : [];
         const muxer = new Muxer({
           target: new ArrayBufferTarget(),
           fastStart: "in-memory",
           firstTimestampBehavior: "cross-track-offset",
           video: { codec: "avc", width: encW, height: encH },
-          audio: audio.length ? { codec: "aac", numberOfChannels: 1, sampleRate: audioRate } : undefined
+          audio: audio.length ? { codec: audioMuxCodec, numberOfChannels: audioChannels, sampleRate: audioRate } : undefined
         });
         const events = [
           ...video.map((chunk) => ({ kind: "v", chunk })),
@@ -1147,7 +1639,7 @@ let sampleCursor = 0;
         }
         muxer.finalize();
         const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
-        await finishBlob(blob, wall, "mp4");
+        await finishBlob(blob, wall, "mp4", audioReport(audio.length));
       } catch (e) {
         setPhase("idle");
         showLive("영상을 만들지 못했습니다. " + (e && e.message ? e.message : "한 번 더 녹화해 보세요."));
@@ -1278,7 +1770,7 @@ let sampleCursor = 0;
       });
     }
 
-    async function finishBlob(blob, wallMs, ext) {
+    async function finishBlob(blob, wallMs, ext, report) {
       try {
         const buf = await blob.arrayBuffer();
         const info = ext === "mp4" ? inspectMp4(buf) : { ftyp: true, videoSamples: 1, audioSamples: 0 };
@@ -1289,6 +1781,15 @@ let sampleCursor = 0;
           const frames = ext === "mp4" ? info.videoSamples : 0;
           showLive(`저장하지 않았습니다. 영상 프레임 ${frames}개, 파일 ${blob.size}바이트입니다. 한 번 더 녹화해 보세요.`);
           return;
+        }
+        let heard = report || audioReport(info.audioSamples || 0);
+        if (ext === "mp4" && (info.audioSamples || 0) === 0) {
+          heard = {
+            micOk: heard.micOk,
+            audioChunkCount: 0,
+            audioSilent: false,
+            audioNote: `${heard.micOk ? "mic OK" : "mic 없음"} / audio chunks 0`
+          };
         }
         const now = Date.now();
         const item = {
@@ -1301,6 +1802,10 @@ let sampleCursor = 0;
           width: play.width,
           height: play.height,
           frames: info.videoSamples,
+          micOk: heard.micOk,
+          audioChunkCount: heard.audioChunkCount,
+          audioSilent: !!heard.audioSilent,
+          audioNote: heard.audioNote,
           blob
         };
         await saveTake(item);
@@ -1410,9 +1915,21 @@ let sampleCursor = 0;
       const video = $("reviewVideo");
       video.src = reviewUrl;
       fillFacts(item);
-      const savedLine = justSaved ? "보관함에 저장했습니다." : "";
-      const quietLine = justSaved && audioMissing ? "이 브라우저는 소리 인코더가 없어 영상만 저장했습니다." : "";
-      $("saveStatus").textContent = [savedLine, quietLine].filter(Boolean).join(" ");
+      const chunks = Number.isInteger(item.audioChunkCount) ? item.audioChunkCount : null;
+      const bad = chunks === 0 || item.audioSilent;
+      $("audioReport").textContent = item.audioNote || (chunks === null ? "" : `audio chunks ${chunks}`);
+      $("audioReport").classList.toggle("warn", bad);
+      const status = $("saveStatus");
+      if (justSaved && bad) {
+        status.textContent = "경고: 소리가 들어가지 않아 이 촬영은 정상으로 보지 않습니다. 영상만 보관했습니다.";
+        status.classList.add("warn");
+      } else if (justSaved) {
+        status.textContent = "보관함에 저장했습니다.";
+        status.classList.remove("warn");
+      } else {
+        status.textContent = "";
+        status.classList.remove("warn");
+      }
       $("librarySheet").hidden = true;
       $("reviewSheet").hidden = false;
     }
