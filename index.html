@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#000000">
@@ -36,8 +36,11 @@
       font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
+      touch-action: manipulation;
     }
-    body { overscroll-behavior-y: none; }
+    body { overscroll-behavior: none; }
+    body.locked { position: fixed; inset: 0; width: 100%; overflow: hidden; }
+    .shoot, .sheet { -webkit-user-select: none; user-select: none; }
     button {
       font: inherit;
       color: inherit;
@@ -84,6 +87,7 @@
       object-fit: contain;
       object-position: 50% 50%;
       background: var(--black);
+      pointer-events: none;
     }
     #preview.cover { object-fit: cover; }
     #preview.mirror { transform: scaleX(-1); }
@@ -109,6 +113,7 @@
       left: 8px;
       right: 8px;
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
       align-items: stretch;
       z-index: 6;
@@ -118,7 +123,8 @@
       flex-direction: column;
       justify-content: center;
       gap: 1px;
-      min-width: 0;
+      min-width: 44px;
+      min-height: 44px;
       padding: 6px 10px 7px;
       border-radius: 12px;
       background: var(--glass);
@@ -146,17 +152,18 @@
     .opt.lib { margin-left: auto; }
     .tally {
       margin: 0 auto;
-      min-height: 38px;
+      min-height: 44px;
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 0 12px;
+      padding: 0 14px;
       border-radius: 12px;
       background: var(--tally);
       color: #fff;
       font-weight: 700;
-      font-size: 15px;
+      font-size: 18px;
     }
+    .tally b { min-width: 3.4em; letter-spacing: 0.03em; }
     .tally i {
       width: 8px;
       height: 8px;
@@ -200,6 +207,7 @@
       height: var(--visor-h, 280px);
       overflow-y: auto;
       overscroll-behavior: contain;
+      touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
       z-index: 3;
@@ -375,7 +383,7 @@
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
-      height: 32px;
+      height: 44px;
       margin: 0;
       background: transparent;
       touch-action: none;
@@ -387,15 +395,15 @@
     }
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
-      width: 22px;
-      height: 22px;
-      margin-top: -9px;
+      width: 28px;
+      height: 28px;
+      margin-top: -12px;
       border-radius: 50%;
       background: var(--paper);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
     }
     input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
-    input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--paper); }
+    input[type="range"]::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--paper); }
     .transport {
       display: grid;
       grid-template-columns: 1fr auto 1fr;
@@ -409,8 +417,8 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      min-height: 46px;
-      min-width: 46px;
+      min-height: 48px;
+      min-width: 48px;
       padding: 0 12px;
       border-radius: 14px;
       background: var(--raise);
@@ -628,7 +636,8 @@
         <div class="rail" id="rail">
           <button type="button" class="opt" id="btnRatio" aria-label="비율 바꾸기"><small>비율</small><span>자동</span></button>
           <button type="button" class="opt" id="btnQuality" aria-label="화질 바꾸기"><small>화질</small><span>HD</span></button>
-          <button type="button" class="opt" id="btnMirror" aria-label="좌우반전 켜고 끄기"><small>좌우반전</small><span>ON</span></button>
+          <button type="button" class="opt" id="btnMirror" aria-label="좌우반전 켜고 끄기"><small>좌우반전</small><span>켜짐</span></button>
+          <button type="button" class="opt" id="btnNs" aria-label="소음 억제 켜고 끄기"><small>소음 억제</small><span>켜짐</span></button>
           <button type="button" class="opt" id="btnFit" aria-label="화각 바꾸기"><small>화각</small><span>넓게</span></button>
           <button type="button" class="opt" id="btnBoost" aria-label="마이크 증폭"><small>마이크</small><span>2x</span></button>
           <button type="button" class="opt lib" id="btnLibrary"><small>최근 촬영</small><span id="libCount">보관함 (0)</span></button>
@@ -761,11 +770,14 @@
 
     // ---------- preferences ----------
     const prefs = Object.assign(
-      { ratio: "auto", quality: "hd", mirror: true, fit: "contain", speed: 1.6, size: 28, boost: 2 },
+      { ratio: "auto", quality: "hd", mirror: true, mirrorBack: false, ns: true, fit: "contain", speed: 1.6, size: 28, boost: 2 },
       readJSON(LS_PREFS)
     );
     if (![1, 2, 3].includes(Number(prefs.boost))) prefs.boost = 2;
     else prefs.boost = Number(prefs.boost);
+    if (typeof prefs.mirror !== "boolean") prefs.mirror = true;
+    if (typeof prefs.mirrorBack !== "boolean") prefs.mirrorBack = false;
+    if (typeof prefs.ns !== "boolean") prefs.ns = true;
     function readJSON(key) {
       try { return JSON.parse(localStorage.getItem(key) || "null") || {}; } catch (e) { return {}; }
     }
@@ -877,10 +889,11 @@
       const ratioText = prefs.ratio === "auto" ? `자동(${eff})` : (prefs.ratio === "9:16" ? "9:16 세로" : "16:9 가로");
       setOpt("btnRatio", ratioText);
       setOpt("btnQuality", prefs.quality === "4k" ? "4K" : "HD");
-      setOpt("btnMirror", prefs.mirror ? "ON" : "OFF");
+      setOpt("btnMirror", mirrorOn() ? "켜짐" : "꺼짐");
+      setOpt("btnNs", prefs.ns ? "켜짐" : "꺼짐");
       setOpt("btnFit", prefs.fit === "cover" ? "꽉 채움" : "넓게");
       setOpt("btnBoost", micGain() + "x");
-      preview.classList.toggle("mirror", prefs.mirror);
+      preview.classList.toggle("mirror", mirrorOn());
       // Direct recordings are the camera frame itself. Cropping the preview would
       // show a different picture than the file, so cover is only for ?rec=wc.
       preview.classList.toggle("cover", REC_MODE === "wc" && prefs.fit === "cover");
@@ -893,6 +906,29 @@
     }
     function micGain() {
       return prefs.boost;
+    }
+    function cameraFacing() {
+      const v = stream && stream.getVideoTracks().find((t) => t.readyState === "live");
+      const facing = v && v.getSettings ? v.getSettings().facingMode : "";
+      return facing === "environment" ? "environment" : "user";
+    }
+    function mirrorOn() {
+      return cameraFacing() === "environment" ? !!prefs.mirrorBack : prefs.mirror !== false;
+    }
+    function audioConstraintSet() {
+      const ns = prefs.ns !== false;
+      // WebKit turns on noise suppression only by selecting VoiceProcessingIO, and that
+      // unit is chosen solely by echoCancellation (CoreAudioCaptureUnit::setupAudioUnit).
+      // RemoteIO, used when echo cancellation is off, does not suppress noise. On iOS the
+      // two therefore have to be requested together. Chrome applies noise suppression on
+      // its own, so echo cancellation stays off there.
+      const bundle = ns && (isIOS() || isWebKit());
+      return {
+        echoCancellation: bundle,
+        noiseSuppression: ns,
+        autoGainControl: true,
+        channelCount: { ideal: 1 }
+      };
     }
     function directMime() {
       if (REC_MODE === "wc") return "";
@@ -991,18 +1027,10 @@
     }
 
     async function requestCamera(video, keepMic) {
-      // Exact off: iOS voice processing (echo cancellation / noise suppression) is what
-      // makes the saved voice quiet. If the device rejects an exact constraint, loosen
-      // it instead of dropping the mic.
-      const audio = {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: true,
-        channelCount: { ideal: 1 }
-      };
+      const audio = audioConstraintSet();
       const audioLoose = {
-        echoCancellation: { ideal: false },
-        noiseSuppression: { ideal: false },
+        echoCancellation: { ideal: audio.echoCancellation },
+        noiseSuppression: { ideal: audio.noiseSuppression },
         autoGainControl: { ideal: true }
       };
       const attempts = keepMic
@@ -1086,6 +1114,59 @@
       showGate(cameraError({ name: "NotReadableError" }));
       return false;
     }
+    async function openMic(audio) {
+      const attempts = [
+        audio,
+        {
+          echoCancellation: { ideal: audio.echoCancellation },
+          noiseSuppression: { ideal: audio.noiseSuppression },
+          autoGainControl: { ideal: true }
+        },
+        true
+      ];
+      for (const attempt of attempts) {
+        try {
+          const next = await navigator.mediaDevices.getUserMedia({ audio: attempt, video: false });
+          const mic = next.getAudioTracks().find((t) => t.readyState === "live");
+          next.getTracks().forEach((t) => { if (t !== mic) { try { t.stop(); } catch (e) {} } });
+          if (mic) return mic;
+        } catch (e) {}
+      }
+      return null;
+    }
+    async function replaceMic() {
+      const video = stream && stream.getVideoTracks().find((t) => t.readyState === "live");
+      if (!video) return openCamera();
+      const videoId = video.id;
+      const wanted = audioConstraintSet();
+      // Stop the live mic first. Chrome and iOS keep the old voice-processing
+      // chain if a second getUserMedia starts while that track is still live.
+      teardownBoost();
+      teardownAudioGraph();
+      const old = heldMic;
+      if (stream) {
+        stream.getAudioTracks().forEach((t) => {
+          try { stream.removeTrack(t); } catch (e) {}
+          try { t.stop(); } catch (e) {}
+        });
+      }
+      if (old && old.readyState !== "ended") { try { old.stop(); } catch (e) {} }
+      heldMic = null;
+      const mic = await openMic(wanted);
+      const videoLive = stream && stream.getVideoTracks().some((t) => t.id === videoId && t.readyState === "live");
+      if (!videoLive) {
+        heldMic = mic;
+        await openCamera();
+        return "reopened";
+      }
+      if (!mic) return false;
+      heldMic = mic;
+      mic.enabled = true;
+      try { stream.addTrack(mic); } catch (e) {}
+      watchTrack(mic);
+      updateTech();
+      return true;
+    }
     function waitForVideoSize() {
       return new Promise((resolve) => {
         if (preview.videoWidth > 0) return resolve();
@@ -1124,7 +1205,9 @@
     function setPhase(next) {
       phase = next;
       const locked = next === "count" || next === "rec" || next === "busy";
-      ["btnRatio", "btnQuality", "btnMirror", "btnFit", "btnBoost"].forEach((id) => { $(id).disabled = locked || next === "off"; });
+      document.body.classList.toggle("locked", next === "count" || next === "rec");
+      ["btnRatio", "btnQuality", "btnMirror", "btnNs", "btnFit", "btnBoost"].forEach((id) => { $(id).disabled = locked || next === "off"; });
+      $("btnEdit").disabled = locked;
       $("btnLibrary").hidden = next === "rec";
       $("tally").hidden = next !== "rec";
       stage.classList.toggle("rec", next === "rec");
@@ -1191,7 +1274,14 @@
     }
     function teardownBoost() {
       if (!boostGraph) return;
-      try { boostGraph.source.disconnect(); boostGraph.gain.disconnect(); boostGraph.comp.disconnect(); boostGraph.analyser.disconnect(); } catch (e) {}
+      try {
+        boostGraph.source.disconnect();
+        boostGraph.hp.disconnect();
+        boostGraph.pre.disconnect();
+        boostGraph.gain.disconnect();
+        boostGraph.comp.disconnect();
+        boostGraph.analyser.disconnect();
+      } catch (e) {}
       try { if (boostGraph.destTrack) boostGraph.destTrack.stop(); } catch (e) {}
       boostGraph = null;
     }
@@ -1211,9 +1301,16 @@
             }
           };
         }
-        if (!boostGraph || boostGraph.trackId !== track.id || boostGraph.ctx !== audioCtx) {
+        const nsOn = prefs.ns !== false;
+        if (!boostGraph || boostGraph.trackId !== track.id || boostGraph.ctx !== audioCtx || boostGraph.ns !== nsOn) {
           teardownBoost();
           const source = audioCtx.createMediaStreamSource(new MediaStream([track]));
+          const hp = audioCtx.createBiquadFilter();
+          hp.type = "highpass";
+          hp.frequency.value = nsOn ? 90 : 15;
+          hp.Q.value = 0.707;
+          const pre = audioCtx.createAnalyser();
+          pre.fftSize = 2048;
           const gain = audioCtx.createGain();
           gain.gain.value = micGain();
           const comp = audioCtx.createDynamicsCompressor();
@@ -1225,17 +1322,23 @@
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 2048;
           const dest = audioCtx.createMediaStreamDestination();
-          source.connect(gain);
+          source.connect(hp);
+          hp.connect(pre);
+          pre.connect(gain);
           gain.connect(comp);
           comp.connect(analyser);
           analyser.connect(dest);
           boostGraph = {
-            ctx: audioCtx, source, gain, comp, analyser, dest,
+            ctx: audioCtx, source, hp, pre, gain, comp, analyser, dest,
             destTrack: dest.stream.getAudioTracks()[0],
             trackId: track.id,
-            buf: new Float32Array(analyser.fftSize)
+            ns: nsOn,
+            quietSince: 0,
+            buf: new Float32Array(analyser.fftSize),
+            preBuf: new Float32Array(pre.fftSize)
           };
         } else {
+          boostGraph.hp.frequency.value = nsOn ? 90 : 15;
           boostGraph.gain.gain.value = micGain();
         }
       } catch (e) {
@@ -1260,6 +1363,22 @@
         sum += buf[i] * buf[i];
       }
       micPeak = Math.max(peak, micPeak * 0.85);
+      if (boostGraph.ns && boostGraph.pre) {
+        // Soft floor, not a hard gate: near-silence drops about 7 dB after a short hold,
+        // and speech opens immediately, so word starts are not chopped.
+        const preBuf = boostGraph.preBuf;
+        boostGraph.pre.getFloatTimeDomainData(preBuf);
+        let ps = 0;
+        for (let i = 0; i < preBuf.length; i++) ps += preBuf[i] * preBuf[i];
+        const rms = Math.sqrt(ps / preBuf.length);
+        const open = rms >= 0.0032;
+        if (open) boostGraph.quietSince = 0;
+        else if (!boostGraph.quietSince) boostGraph.quietSince = performance.now();
+        const held = !open && performance.now() - boostGraph.quietSince < 220;
+        const target = (open || held) ? micGain() : micGain() * 0.45;
+        const cur = boostGraph.gain.gain.value;
+        boostGraph.gain.gain.value = cur + (target - cur) * (open ? 0.5 : 0.12);
+      }
       if (phase === "rec" && rec) {
         rec.pcmSeen = true;
         if (peak > rec.audioPeak) rec.audioPeak = peak;
@@ -1275,7 +1394,7 @@
     function constraintNote() {
       const s = (liveMic() && liveMic().getSettings) ? liveMic().getSettings() : {};
       const flag = (v) => v === true ? "on" : v === false ? "off" : "?";
-      return `카메라 직접 · AEC ${flag(s.echoCancellation)} · NS ${flag(s.noiseSuppression)} · AGC ${flag(s.autoGainControl)} · 부스트 ${micGain()}x`;
+      return `카메라 직접 · 소음억제 ${prefs.ns ? "켜짐" : "꺼짐"} · AEC ${flag(s.echoCancellation)} · NS ${flag(s.noiseSuppression)} · AGC ${flag(s.autoGainControl)} · 부스트 ${micGain()}x`;
     }
     function onAudioProcess(ev) {
       const now = performance.now();
@@ -1507,7 +1626,7 @@
         ratio,
         width: vs.width || preview.videoWidth || width,
         height: vs.height || preview.videoHeight || height,
-        mode: "webcodecs", fit: prefs.fit, mirror: prefs.mirror, quality: prefs.quality
+        mode: "webcodecs", fit: prefs.fit, mirror: mirrorOn(), quality: prefs.quality
       };
       const mime = directMime();
       if (mime) {
@@ -1866,7 +1985,9 @@
           const s = 160 / Math.max(preview.videoWidth, preview.videoHeight);
           c.width = Math.max(2, Math.round(preview.videoWidth * s));
           c.height = Math.max(2, Math.round(preview.videoHeight * s));
-          c.getContext("2d").drawImage(preview, 0, 0, c.width, c.height);
+          const g = c.getContext("2d");
+          if (r.prep.mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
+          g.drawImage(preview, 0, 0, c.width, c.height);
           rec.thumb = c.toDataURL("image/jpeg", 0.72);
         } catch (e) {}
       }
@@ -1874,7 +1995,13 @@
     }
 
     async function requestWakeLock() {
-      try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+      try {
+        if (!navigator.wakeLock) return;
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => {
+          if (phase === "rec" && document.visibilityState === "visible") requestWakeLock();
+        });
+      } catch (e) {}
     }
     function releaseWakeLock() {
       try { if (wakeLock) wakeLock.release(); } catch (e) {}
@@ -2013,14 +2140,21 @@
       if (r.mr.state !== "inactive") r.mr.stop();
       await r.mrStopped;
       const type = r.mr.mimeType || r.mrMime || "video/mp4";
-      const blob = new Blob(r.mrChunks, { type });
+      let blob = new Blob(r.mrChunks, { type });
       const mic = r.micState || micStateLabel();
       let audioSamples = 0;
       let audioBytes = 0;
       let sampleRate = 0;
       let audioWhy = mic === "none" || mic === "ended" ? "마이크 " + mic : "";
+      let mirrorLabel = "";
       if (/mp4/i.test(type)) {
-        const buf = await blob.arrayBuffer();
+        let buf = await blob.arrayBuffer();
+        if (r.prep.mode === "direct") {
+          const flipped = setVideoMirror(buf, !!r.prep.mirror);
+          buf = flipped.buffer;
+          blob = new Blob([buf], { type });
+          mirrorLabel = flipped.mirrored ? "좌우반전 켜짐" : "좌우반전 꺼짐";
+        }
         try {
           const info = inspectMp4(buf);
           const a = info.tracks.find((t) => t.handler === "soun");
@@ -2052,7 +2186,7 @@
           audioChunks: audioSamples, audioBytes,
           audioLabel: /opus/i.test(type) ? "Opus" : /mp4a|aac/i.test(type) ? "AAC" : (/mp4/i.test(type) ? "AAC" : ((r.prep.audio && r.prep.audio.label) || "오디오")),
           audioWhy, sampleRate, path: "MediaRecorder", mic, mime: type,
-          note: (r.prep.support && r.prep.support.note) || ""
+          note: [(r.prep.support && r.prep.support.note) || "", mirrorLabel].filter(Boolean).join(" · ")
         }
       };
     }
@@ -2105,6 +2239,65 @@
         info.tracks.push({ handler, samples, width, height });
       }
       return info;
+    }
+
+    // Horizontal flip in the track matrix. Players that honor tkhd (AVFoundation, QuickTime,
+    // Photos, Chrome) mirror on playback, so the recording path never redraws a frame.
+    function setVideoMirror(buffer, wantMirror) {
+      const copy = buffer.slice(0);
+      const view = new DataView(copy);
+      const top = boxes(view, 0, copy.byteLength);
+      const moov = top.find((b) => b.type === "moov");
+      if (!moov) return { buffer: copy, changed: false, mirrored: false };
+      let changed = false;
+      let mirrored = false;
+      for (const trak of boxes(view, moov.body, moov.end).filter((b) => b.type === "trak")) {
+        const hdlr = path(view, trak, ["mdia", "hdlr"]);
+        const handler = hdlr ? String.fromCharCode(view.getUint8(hdlr.body + 8), view.getUint8(hdlr.body + 9), view.getUint8(hdlr.body + 10), view.getUint8(hdlr.body + 11)) : "";
+        if (handler !== "vide") continue;
+        const tkhd = child(view, trak, "tkhd");
+        if (!tkhd) continue;
+        const version = view.getUint8(tkhd.body);
+        const matrixAt = tkhd.body + (version ? 52 : 40);
+        const sizeAt = matrixAt + 36;
+        let width = view.getUint32(sizeAt) / 65536;
+        if (width < 2) {
+          const stsd = path(view, trak, ["mdia", "minf", "stbl", "stsd"]);
+          const entry = stsd && boxes(view, stsd.body + 8, stsd.end)[0];
+          if (entry) width = view.getUint16(entry.body + 24);
+        }
+        if (width < 2) continue;
+        const a = view.getInt32(matrixAt) / 65536;
+        const b = view.getInt32(matrixAt + 4) / 65536;
+        const c = view.getInt32(matrixAt + 12) / 65536;
+        const d = view.getInt32(matrixAt + 16) / 65536;
+        const tx = view.getInt32(matrixAt + 24) / 65536;
+        const ty = view.getInt32(matrixAt + 28) / 65536;
+        const w = view.getInt32(matrixAt + 32) / 0x40000000 || 1;
+        const det = a * d - b * c;
+        const isMirrored = det < -0.5;
+        if (wantMirror === isMirrored) {
+          mirrored = isMirrored;
+          continue;
+        }
+        // p' = p * M * F, F flips x inside the presentation width.
+        const na = -a;
+        const nb = b;
+        const nc = -c;
+        const nd = d;
+        const ntx = -tx + width * w;
+        const nty = ty;
+        const put = (off, value) => view.setInt32(matrixAt + off, Math.round(value * 65536));
+        put(0, na);
+        put(4, nb);
+        put(12, nc);
+        put(16, nd);
+        put(24, ntx);
+        put(28, nty);
+        changed = true;
+        mirrored = wantMirror;
+      }
+      return { buffer: copy, changed, mirrored };
     }
 
     async function verifyMp4(blob, report) {
@@ -2537,13 +2730,35 @@
         if (ok) toast(prefs.quality === "4k" ? "카메라를 1080p 화각으로 다시 열었어요." : "카메라를 720p 화각으로 다시 열었어요.", false, 2200);
       }
     };
-    $("btnMirror").onclick = () => { prefs.mirror = !prefs.mirror; savePrefs(); renderOptions(); };
+    $("btnMirror").onclick = () => {
+      if (cameraFacing() === "environment") prefs.mirrorBack = !mirrorOn();
+      else prefs.mirror = !mirrorOn();
+      savePrefs();
+      renderOptions();
+    };
+    $("btnNs").onclick = async () => {
+      const prev = prefs.ns;
+      prefs.ns = !prefs.ns;
+      savePrefs();
+      renderOptions();
+      if (!stream || !liveMic()) return;
+      const ok = await replaceMic();
+      if (ok === false) {
+        prefs.ns = prev;
+        savePrefs();
+        renderOptions();
+        toast("마이크를 다시 열지 못했어요. 소음 억제는 그대로 둡니다.", true, 3200);
+        return;
+      }
+      toast(prefs.ns ? "소음 억제를 켰어요." : "소음 억제를 껐어요.", false, 1600);
+      if (ok === "reopened") toast("마이크를 바꾸는 동안 카메라가 꺼져 다시 열었어요.", true, 3200);
+    };
     $("btnFit").onclick = () => { prefs.fit = prefs.fit === "cover" ? "contain" : "cover"; savePrefs(); renderOptions(); };
     $("btnBoost").onclick = () => {
       const order = [1, 2, 3];
       prefs.boost = order[(order.indexOf(micGain()) + 1) % order.length];
       savePrefs();
-      if (boostGraph) boostGraph.gain.gain.value = micGain();
+      if (boostGraph && !boostGraph.ns) boostGraph.gain.gain.value = micGain();
       renderOptions();
     };
     $("btnLibrary").onclick = openLibrary;
@@ -2570,13 +2785,22 @@
     for (const id of ["reviewSheet", "librarySheet"]) {
       $(id).addEventListener("click", (e) => { if (e.target.id === id) { if (id === "reviewSheet") closeReview(); else $(id).hidden = true; } });
     }
+    function leaveRecording() {
+      if (phase === "rec") stopRecording("화면을 벗어나 지금까지 찍은 영상을 저장했어요.");
+      else if (phase === "count") cancelCountdown();
+    }
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && phase === "rec") stopRecording("앱을 벗어나서 녹화를 멈췄어요.");
-      else if (document.hidden && phase === "count") cancelCountdown();
-      else if (!document.hidden && stream && stream.getVideoTracks().every((t) => t.readyState === "ended") && phase !== "busy") {
+      if (document.hidden) leaveRecording();
+      else if (stream && stream.getVideoTracks().every((t) => t.readyState === "ended") && phase !== "busy") {
         showGate("카메라가 꺼졌어요. 다시 켜 주세요.");
       }
     });
+    window.addEventListener("pagehide", leaveRecording);
+    document.addEventListener("gesturestart", (e) => e.preventDefault());
+    document.addEventListener("gesturechange", (e) => e.preventDefault());
+    document.addEventListener("touchmove", (e) => {
+      if ((phase === "rec" || phase === "count") && e.touches.length > 1) e.preventDefault();
+    }, { passive: false });
     let layoutRaf = 0;
     const relayout = () => { cancelAnimationFrame(layoutRaf); layoutRaf = requestAnimationFrame(layout); };
     window.addEventListener("resize", relayout);
@@ -2597,7 +2821,9 @@
       get last() { return window.__lastTake; },
       get micId() { const t = liveMic(); return t ? t.id : ""; },
       get micState() { return micStateLabel(); },
-      inspectMp4, parseAudioMp4
+      get ns() { return prefs.ns; },
+      get mirror() { return mirrorOn(); },
+      inspectMp4, parseAudioMp4, setVideoMirror
     };
   </script>
 </body>
