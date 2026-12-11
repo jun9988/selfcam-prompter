@@ -166,8 +166,8 @@
     }
     @keyframes blink { to { visibility: hidden; } }
     .meter {
-      width: 26px;
-      height: 6px;
+      width: 54px;
+      height: 8px;
       border-radius: 3px;
       background: rgba(255, 255, 255, 0.35);
       overflow: hidden;
@@ -630,6 +630,7 @@
           <button type="button" class="opt" id="btnQuality" aria-label="화질 바꾸기"><small>화질</small><span>HD</span></button>
           <button type="button" class="opt" id="btnMirror" aria-label="좌우반전 켜고 끄기"><small>좌우반전</small><span>ON</span></button>
           <button type="button" class="opt" id="btnFit" aria-label="화각 바꾸기"><small>화각</small><span>넓게</span></button>
+          <button type="button" class="opt" id="btnBoost" aria-label="마이크 증폭"><small>마이크</small><span>2x</span></button>
           <button type="button" class="opt lib" id="btnLibrary"><small>최근 촬영</small><span id="libCount">보관함 (0)</span></button>
           <div class="tally" id="tally" hidden aria-live="polite">
             <i></i><b class="num" id="recTime">00:00</b><span class="meter" title="마이크 입력"><b id="meterBar"></b></span>
@@ -760,9 +761,11 @@
 
     // ---------- preferences ----------
     const prefs = Object.assign(
-      { ratio: "auto", quality: "hd", mirror: true, fit: "contain", speed: 1.6, size: 28 },
+      { ratio: "auto", quality: "hd", mirror: true, fit: "contain", speed: 1.6, size: 28, boost: 2 },
       readJSON(LS_PREFS)
     );
+    if (![1, 2, 3].includes(Number(prefs.boost))) prefs.boost = 2;
+    else prefs.boost = Number(prefs.boost);
     function readJSON(key) {
       try { return JSON.parse(localStorage.getItem(key) || "null") || {}; } catch (e) { return {}; }
     }
@@ -779,6 +782,7 @@
     let audioCtxTrackId = "";
     let audioGraph = null;
     let audioSink = null;
+    let boostGraph = null;
     let micPeak = 0;
     let wakeLock = null;
 
@@ -849,7 +853,7 @@
       const cs = getComputedStyle(wrap);
       const availW = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const availH = wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      const [ew, eh] = encodeSize(effRatio());
+      const [ew, eh] = frameSize();
       const ar = ew / eh;
       let w = Math.min(availW, availH * ar);
       let h = w / ar;
@@ -875,8 +879,24 @@
       setOpt("btnQuality", prefs.quality === "4k" ? "4K" : "HD");
       setOpt("btnMirror", prefs.mirror ? "ON" : "OFF");
       setOpt("btnFit", prefs.fit === "cover" ? "꽉 채움" : "넓게");
+      setOpt("btnBoost", micGain() + "x");
       preview.classList.toggle("mirror", prefs.mirror);
-      preview.classList.toggle("cover", prefs.fit === "cover");
+      // Direct recordings are the camera frame itself. Cropping the preview would
+      // show a different picture than the file, so cover is only for ?rec=wc.
+      preview.classList.toggle("cover", REC_MODE === "wc" && prefs.fit === "cover");
+    }
+    function frameSize() {
+      if (REC_MODE !== "wc" && preview.videoWidth > 0 && preview.videoHeight > 0) {
+        return [preview.videoWidth, preview.videoHeight];
+      }
+      return encodeSize(effRatio());
+    }
+    function micGain() {
+      return prefs.boost;
+    }
+    function directMime() {
+      if (REC_MODE === "wc") return "";
+      return mediaRecorderMime();
     }
     function setOpt(id, text) { $(id).querySelector("span").textContent = text; }
 
@@ -971,19 +991,26 @@
     }
 
     async function requestCamera(video, keepMic) {
-      // ideal, not exact: a bare `false` is an exact constraint and iOS fails the whole
-      // getUserMedia (then the old code retried with audio:false, which is a silent video).
+      // Exact off: iOS voice processing (echo cancellation / noise suppression) is what
+      // makes the saved voice quiet. If the device rejects an exact constraint, loosen
+      // it instead of dropping the mic.
       const audio = {
-        echoCancellation: { ideal: false },
-        noiseSuppression: { ideal: true },
-        autoGainControl: { ideal: true },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: true,
         channelCount: { ideal: 1 }
+      };
+      const audioLoose = {
+        echoCancellation: { ideal: false },
+        noiseSuppression: { ideal: false },
+        autoGainControl: { ideal: true }
       };
       const attempts = keepMic
         ? [{ video, audio: false }, { video: { facingMode: "user" }, audio: false }]
         : [
             { video, audio },
             { video: { facingMode: "user" }, audio },
+            { video: { facingMode: "user" }, audio: audioLoose },
             { video: { facingMode: "user" }, audio: true }
           ];
       let last = null;
@@ -1005,11 +1032,12 @@
         return false;
       }
       setAudioSession();
-      const hi = prefs.quality === "4k";
+      const [tw, th] = encodeSize(effRatio());
       const video = {
         facingMode: "user",
-        width: { ideal: hi ? 3840 : 1920 },
-        height: { ideal: hi ? 2160 : 1080 },
+        width: { ideal: tw },
+        height: { ideal: th },
+        aspectRatio: { ideal: tw / th },
         frameRate: { ideal: FPS, max: FPS }
       };
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1088,8 +1116,7 @@
       const parts = [];
       if (v) parts.push(`카메라 ${s.width || preview.videoWidth}×${s.height || preview.videoHeight}`);
       parts.push("마이크 " + micStateLabel());
-      const mr = REC_MODE === "mr" || params.get("engine") === "mr" || (isIOS() && REC_MODE !== "wc") || typeof VideoEncoder !== "function";
-      parts.push(mr ? "저장 MediaRecorder" : "저장 WebCodecs");
+      parts.push(directMime() ? "저장 MediaRecorder 직접" : "저장 WebCodecs");
       parts.push(typeof AudioEncoder === "function" ? "AudioEncoder 있음" : "AudioEncoder 없음");
       $("techInfo").textContent = parts.join(", ");
     }
@@ -1097,7 +1124,7 @@
     function setPhase(next) {
       phase = next;
       const locked = next === "count" || next === "rec" || next === "busy";
-      ["btnRatio", "btnQuality", "btnMirror", "btnFit"].forEach((id) => { $(id).disabled = locked || next === "off"; });
+      ["btnRatio", "btnQuality", "btnMirror", "btnFit", "btnBoost"].forEach((id) => { $(id).disabled = locked || next === "off"; });
       $("btnLibrary").hidden = next === "rec";
       $("tally").hidden = next !== "rec";
       stage.classList.toggle("rec", next === "rec");
@@ -1162,6 +1189,94 @@
       audioGraph.proc.onaudioprocess = null;
       audioGraph = null;
     }
+    function teardownBoost() {
+      if (!boostGraph) return;
+      try { boostGraph.source.disconnect(); boostGraph.gain.disconnect(); boostGraph.comp.disconnect(); boostGraph.analyser.disconnect(); } catch (e) {}
+      try { if (boostGraph.destTrack) boostGraph.destTrack.stop(); } catch (e) {}
+      boostGraph = null;
+    }
+    function armBoost() {
+      const track = liveMic();
+      if (!track) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try {
+        if (!audioCtx || audioCtx.state === "closed") {
+          try { audioCtx = new AC(); } catch (e) { return null; }
+          audioCtx.onstatechange = () => {
+            if (!audioCtx) return;
+            if ((audioCtx.state === "suspended" || audioCtx.state === "interrupted") && (phase === "count" || phase === "rec" || phase === "idle")) {
+              const p = audioCtx.resume();
+              if (p && p.catch) p.catch(() => {});
+            }
+          };
+        }
+        if (!boostGraph || boostGraph.trackId !== track.id || boostGraph.ctx !== audioCtx) {
+          teardownBoost();
+          const source = audioCtx.createMediaStreamSource(new MediaStream([track]));
+          const gain = audioCtx.createGain();
+          gain.gain.value = micGain();
+          const comp = audioCtx.createDynamicsCompressor();
+          comp.threshold.value = -18;
+          comp.knee.value = 12;
+          comp.ratio.value = 3;
+          comp.attack.value = 0.003;
+          comp.release.value = 0.25;
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 2048;
+          const dest = audioCtx.createMediaStreamDestination();
+          source.connect(gain);
+          gain.connect(comp);
+          comp.connect(analyser);
+          analyser.connect(dest);
+          boostGraph = {
+            ctx: audioCtx, source, gain, comp, analyser, dest,
+            destTrack: dest.stream.getAudioTracks()[0],
+            trackId: track.id,
+            buf: new Float32Array(analyser.fftSize)
+          };
+        } else {
+          boostGraph.gain.gain.value = micGain();
+        }
+      } catch (e) {
+        console.warn("armBoost", e);
+        return null;
+      }
+      if (audioCtx.state !== "running") {
+        const p = audioCtx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
+      return boostGraph;
+    }
+    function sampleMeter() {
+      if (!boostGraph) return;
+      const buf = boostGraph.buf;
+      boostGraph.analyser.getFloatTimeDomainData(buf);
+      let peak = 0;
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const a = Math.abs(buf[i]);
+        if (a > peak) peak = a;
+        sum += buf[i] * buf[i];
+      }
+      micPeak = Math.max(peak, micPeak * 0.85);
+      if (phase === "rec" && rec) {
+        rec.pcmSeen = true;
+        if (peak > rec.audioPeak) rec.audioPeak = peak;
+        rec.rmsSum += sum;
+        rec.rmsN += buf.length;
+      }
+    }
+    function levelStats(r) {
+      const db = (v) => (v > 1e-5 ? Math.round(20 * Math.log10(v) * 10) / 10 : null);
+      const rms = r && r.rmsN ? Math.sqrt(r.rmsSum / r.rmsN) : 0;
+      return { peakDb: db(r && r.audioPeak), rmsDb: db(rms) };
+    }
+    function constraintNote() {
+      const s = (liveMic() && liveMic().getSettings) ? liveMic().getSettings() : {};
+      const flag = (v) => v === true ? "on" : v === false ? "off" : "?";
+      return `카메라 직접 · AEC ${flag(s.echoCancellation)} · NS ${flag(s.noiseSuppression)} · AGC ${flag(s.autoGainControl)} · 부스트 ${micGain()}x`;
+    }
     function onAudioProcess(ev) {
       const now = performance.now();
       const pcm = ev.inputBuffer.getChannelData(0);
@@ -1180,7 +1295,9 @@
     function onShutter() {
       if (phase === "idle") {
         setAudioSession();
-        armAudio(); // creates the context and calls resume() synchronously inside the tap
+        // resume() has to run in this tap, before any await.
+        if (directMime()) armBoost();
+        else armAudio();
         beginCountdown();
       } else if (phase === "count") {
         cancelCountdown();
@@ -1384,12 +1501,34 @@
     async function prepareRecording() {
       const ratio = lockedRatio;
       const [width, height] = encodeSize(ratio);
-      const prep = { ratio, width, height, mode: "webcodecs", fit: prefs.fit, mirror: prefs.mirror, quality: prefs.quality };
+      const vTrack = stream && stream.getVideoTracks().find((t) => t.readyState === "live");
+      const vs = vTrack && vTrack.getSettings ? vTrack.getSettings() : {};
+      const prep = {
+        ratio,
+        width: vs.width || preview.videoWidth || width,
+        height: vs.height || preview.videoHeight || height,
+        mode: "webcodecs", fit: prefs.fit, mirror: prefs.mirror, quality: prefs.quality
+      };
+      const mime = directMime();
+      if (mime) {
+        // Camera track straight into MediaRecorder. No canvas redraw, so iOS does not drop frames.
+        prep.mode = "direct";
+        prep.recorderMime = mime;
+        prep.audio = {
+          kind: "file",
+          label: /opus/i.test(mime) ? "Opus" : (/mp4/i.test(mime) ? "AAC" : "WebM"),
+          path: "MediaRecorder",
+          why: "",
+          note: constraintNote()
+        };
+        prep.support = { note: prep.audio.note };
+        return prep;
+      }
       const [Mux, vConfig, support] = await Promise.all([muxerReady, pickVideoConfig(width, height), detectAudioSupport()]);
       prep.support = support;
       const wcAudio = await pickWebCodecsAudio(support);
-      const mime = mediaRecorderMime();
-      const canMr = !!(mime && typeof MediaRecorder === "function" && HTMLCanvasElement.prototype.captureStream);
+      const canvasMime = mediaRecorderMime();
+      const canMr = !!(canvasMime && typeof MediaRecorder === "function" && HTMLCanvasElement.prototype.captureStream);
       const forceMr = REC_MODE === "mr" || params.get("engine") === "mr" || FORCE_AUDIO === "mr";
       const forceWc = REC_MODE === "wc";
       // iPhone: MediaRecorder video/mp4 is the reliable AAC path. Elsewhere, use WebCodecs
@@ -1399,11 +1538,11 @@
       const useMr = canMr && (forceMr || !Mux || !vConfig || iosMr || (needAudio && !wcAudio && !forceWc));
       if (useMr) {
         prep.mode = "mediarecorder";
-        prep.recorderMime = mime;
-        const mp4 = /mp4/i.test(mime);
+        prep.recorderMime = canvasMime;
+        const mp4 = /mp4/i.test(canvasMime);
         prep.audio = {
           kind: "file",
-          label: /opus/i.test(mime) ? "Opus" : (mp4 ? "AAC" : "WebM"),
+          label: /opus/i.test(canvasMime) ? "Opus" : (mp4 ? "AAC" : "WebM"),
           path: "MediaRecorder",
           why: !Mux || !vConfig ? "VideoEncoder를 쓸 수 없어요" : (support.note || (iosMr ? "iOS는 MediaRecorder로 녹화해요" : ""))
         };
@@ -1478,20 +1617,23 @@
         failRecording("녹화 준비에 실패했어요: " + (prep.error.message || prep.error));
         return;
       }
-      const canvas = document.createElement("canvas");
-      canvas.width = prep.width;
-      canvas.height = prep.height;
-      const ctx = canvas.getContext("2d", { alpha: false });
+      const canvas = prep.mode === "direct" ? null : document.createElement("canvas");
+      if (canvas) {
+        canvas.width = prep.width;
+        canvas.height = prep.height;
+      }
+      const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
       rec = {
         prep, canvas, ctx,
         startPerf: 0, frames: 0, framesIn: 0, dropped: 0,
         lastFrameTs: -1, lastVideoMuxTs: -1, lastAudioMuxTs: -1,
-        audioChunks: 0, audioBytes: 0, audioPeak: 0, errors: [],
+        audioChunks: 0, audioBytes: 0, audioPeak: 0, rmsSum: 0, rmsN: 0, errors: [],
         micState: micStateLabel(),
         thumb: "", stopReason: ""
       };
       try {
-        if (prep.mode === "webcodecs") startWebCodecs(rec);
+        if (prep.mode === "direct") startDirectRecorder(rec);
+        else if (prep.mode === "webcodecs") startWebCodecs(rec);
         else startMediaRecorderFallback(rec);
       } catch (e) {
         console.error(e);
@@ -1656,6 +1798,39 @@
       ad.close();
     }
 
+    function startDirectRecorder(r) {
+      if (typeof MediaRecorder !== "function") throw new Error("이 브라우저는 녹화를 지원하지 않아요");
+      const video = stream.getVideoTracks().find((t) => t.readyState === "live");
+      if (!video) throw new Error("카메라 트랙이 없어요");
+      const tracks = [video];
+      const mic = liveMic();
+      if (mic && mic.readyState === "live" && FORCE_AUDIO !== "none") {
+        mic.enabled = true;
+        const graph = armBoost();
+        const boosted = graph && graph.destTrack && graph.destTrack.readyState === "live" ? graph.destTrack : mic;
+        tracks.push(boosted);
+        r.boosted = boosted !== mic;
+      }
+      const mime = r.prep.recorderMime || mediaRecorderMime();
+      const out = new MediaStream(tracks);
+      const vBitrate = (r.prep.width * r.prep.height >= 1920 * 1080) ? 12_000_000 : 6_000_000;
+      openRecorder(r, out, mime, vBitrate);
+      r.startPerf = performance.now();
+    }
+    function openRecorder(r, out, mime, vBitrate) {
+      r.mrMime = mime;
+      r.mrChunks = [];
+      const opts = mime ? { mimeType: mime, videoBitsPerSecond: vBitrate, audioBitsPerSecond: 128000 } : undefined;
+      try {
+        r.mr = new MediaRecorder(out, opts);
+      } catch (e) {
+        r.mr = new MediaRecorder(out, mime ? { mimeType: mime } : undefined);
+      }
+      r.mr.ondataavailable = (e) => { if (e.data && e.data.size) r.mrChunks.push(e.data); };
+      r.mrStopped = new Promise((resolve) => { r.mr.onstop = resolve; });
+      try { r.mr.start(); }
+      catch (e) { r.mr.start(1000); }
+    }
     function startMediaRecorderFallback(r) {
       if (typeof MediaRecorder !== "function" || typeof r.canvas.captureStream !== "function") {
         throw new Error("이 브라우저는 녹화를 지원하지 않아요");
@@ -1669,18 +1844,7 @@
       }
       const mime = r.prep.recorderMime || mediaRecorderMime();
       const vBitrate = r.prep.width * r.prep.height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
-      r.mrMime = mime;
-      r.mrChunks = [];
-      const opts = mime ? { mimeType: mime, videoBitsPerSecond: vBitrate, audioBitsPerSecond: 128000 } : undefined;
-      try {
-        r.mr = new MediaRecorder(out, opts);
-      } catch (e) {
-        r.mr = new MediaRecorder(out, mime ? { mimeType: mime } : undefined);
-      }
-      r.mr.ondataavailable = (e) => { if (e.data && e.data.size) r.mrChunks.push(e.data); };
-      r.mrStopped = new Promise((resolve) => { r.mr.onstop = resolve; });
-      try { r.mr.start(); }
-      catch (e) { r.mr.start(1000); }
+      openRecorder(r, out, mime, vBitrate);
       r.startPerf = performance.now();
       const loop = () => {
         if (rec !== r || r.stopping) return;
@@ -1694,7 +1858,18 @@
       if (phase !== "rec" || !rec) return;
       const sec = Math.floor((performance.now() - rec.startPerf) / 1000);
       $("recTime").textContent = clock(sec * 1000);
-      $("meterBar").style.transform = `scaleX(${Math.min(1, micPeak * 2.2).toFixed(3)})`;
+      if (boostGraph) sampleMeter();
+      $("meterBar").style.transform = `scaleX(${Math.min(1, micPeak).toFixed(3)})`;
+      if (rec && rec.prep.mode === "direct" && !rec.thumb && sec >= 1 && preview.videoWidth) {
+        try {
+          const c = document.createElement("canvas");
+          const s = 160 / Math.max(preview.videoWidth, preview.videoHeight);
+          c.width = Math.max(2, Math.round(preview.videoWidth * s));
+          c.height = Math.max(2, Math.round(preview.videoHeight * s));
+          c.getContext("2d").drawImage(preview, 0, 0, c.width, c.height);
+          rec.thumb = c.toDataURL("image/jpeg", 0.72);
+        } catch (e) {}
+      }
       requestAnimationFrame(tickClock);
     }
 
@@ -1770,9 +1945,12 @@
           mic: report.mic || r.micState || micStateLabel(),
           mime: report.mime || "",
           note: report.note || (r.prep.support && r.prep.support.note) || "",
-          why: report.audioWhy || ""
+          why: report.audioWhy || "",
+          peakDb: levelStats(r).peakDb,
+          rmsDb: levelStats(r).rmsDb,
+          boost: r.prep.mode === "direct" ? micGain() : undefined
         },
-        thumb: r.thumb || makeThumb(r.canvas)
+        thumb: r.thumb || (r.canvas ? makeThumb(r.canvas) : "")
       };
       window.__lastTake = { ok: true, ...item, blob: undefined, wallMs, dropped: r.dropped, errors: r.errors };
       if (r.stopReason) toast(r.stopReason, true, 6000);
@@ -2199,6 +2377,8 @@
         a.mic && `마이크 ${a.mic}`,
         a.chunks === undefined || a.chunks === null ? "" : `오디오 조각 ${a.chunks}개`,
         a.bytes === undefined || a.bytes === null ? "" : `${a.bytes}B`,
+        a.peakDb != null ? `피크 ${a.peakDb} dBFS` : "",
+        a.rmsDb != null ? `RMS ${a.rmsDb} dBFS` : "",
         a.note || ""
       ].filter(Boolean).join(" · ");
       const head = diag ? diag + ". " : "";
@@ -2337,11 +2517,15 @@
     // ---------- wiring ----------
     $("btnStart").onclick = () => openCamera();
     recBtn.onclick = onShutter;
-    $("btnRatio").onclick = () => {
+    $("btnRatio").onclick = async () => {
       const order = ["auto", "9:16", "16:9"];
       prefs.ratio = order[(order.indexOf(prefs.ratio) + 1) % order.length];
       savePrefs();
       layout();
+      if (stream && directMime()) {
+        setPhase("busy");
+        await openCamera();
+      }
     };
     $("btnQuality").onclick = async () => {
       prefs.quality = prefs.quality === "4k" ? "hd" : "4k";
@@ -2350,11 +2534,18 @@
       if (stream) {
         setPhase("busy");
         const ok = await openCamera(); // new video track only; the mic track stays live
-        if (ok) toast(prefs.quality === "4k" ? "4K로 촬영해 1080p 파일로 저장해요." : "HD(720p)로 저장해요.", false, 2200);
+        if (ok) toast(prefs.quality === "4k" ? "카메라를 1080p 화각으로 다시 열었어요." : "카메라를 720p 화각으로 다시 열었어요.", false, 2200);
       }
     };
     $("btnMirror").onclick = () => { prefs.mirror = !prefs.mirror; savePrefs(); renderOptions(); };
     $("btnFit").onclick = () => { prefs.fit = prefs.fit === "cover" ? "contain" : "cover"; savePrefs(); renderOptions(); };
+    $("btnBoost").onclick = () => {
+      const order = [1, 2, 3];
+      prefs.boost = order[(order.indexOf(micGain()) + 1) % order.length];
+      savePrefs();
+      if (boostGraph) boostGraph.gain.gain.value = micGain();
+      renderOptions();
+    };
     $("btnLibrary").onclick = openLibrary;
     $("btnLibraryX").onclick = () => { $("librarySheet").hidden = true; };
     $("btnScroll").onclick = () => setScroll(!scrolling);
