@@ -1470,7 +1470,7 @@
     // ---------- choosing encoders (runs during the countdown) ----------
     async function pickVideoConfig(width, height) {
       if (typeof VideoEncoder !== "function") return null;
-      const bitrate = width * height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
+      const bitrate = width * height >= 1920 * 1080 ? 7_000_000 : 5_000_000;
       // iOS and Chromium take AVC (length-prefixed). Some WebKit builds only accept annexb.
       const attempts = [
         (codec) => ({ codec, width, height, bitrate, framerate: FPS, avc: { format: "avc" } }),
@@ -1936,7 +1936,7 @@
       }
       const mime = r.prep.recorderMime || mediaRecorderMime();
       const out = new MediaStream(tracks);
-      const vBitrate = (r.prep.width * r.prep.height >= 1920 * 1080) ? 12_000_000 : 6_000_000;
+      const vBitrate = (r.prep.width * r.prep.height >= 1920 * 1080) ? 7_000_000 : 5_000_000;
       openRecorder(r, out, mime, vBitrate);
       r.startPerf = performance.now();
     }
@@ -1969,7 +1969,7 @@
         out.addTrack(mic);
       }
       const mime = r.prep.recorderMime || mediaRecorderMime();
-      const vBitrate = r.prep.width * r.prep.height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
+      const vBitrate = r.prep.width * r.prep.height >= 1920 * 1080 ? 7_000_000 : 5_000_000;
       openRecorder(r, out, mime, vBitrate);
       r.startPerf = performance.now();
       const loop = () => {
@@ -2163,6 +2163,16 @@
           mirrorLabel = flipped.mirrored ? "좌우반전 켜짐" : "좌우반전 꺼짐";
         }
         try {
+          const fixed = repairFragmentDurations(buf);
+          if (fixed.changed) {
+            buf = fixed.buffer;
+            blob = new Blob([buf], { type });
+          }
+          if (fixed.fragmented) mirrorLabel = [mirrorLabel, fixed.changed ? "조각 MP4 길이 보정" : "조각 MP4"].filter(Boolean).join(" · ");
+        } catch (e) {
+          console.warn("duration repair failed", e);
+        }
+        try {
           const info = inspectMp4(buf);
           const a = info.tracks.find((t) => t.handler === "soun");
           if (!a) audioWhy = audioWhy || "MP4에 소리 트랙이 없어요";
@@ -2246,6 +2256,112 @@
         info.tracks.push({ handler, samples, width, height });
       }
       return info;
+    }
+
+
+    // Chrome and Safari write fragmented MP4 when MediaRecorder runs with a timeslice.
+    // The moov then only describes the first fragment: mvhd duration 0, and tkhd/mdhd
+    // durations equal to the first ~3 s fragment. Desktop Chrome and ffmpeg scan the
+    // fragments anyway, but WebKit trusts those headers: it reports ~3 s, stops there,
+    // and seeking fails (reproduced in Playwright WebKit with the box Chrome recordings,
+    // mirror on and off). Rewrite the three duration fields from the fragment timeline.
+    // Only header fields change; media bytes and the mirror matrix are untouched.
+    function repairFragmentDurations(buffer) {
+      const view = new DataView(buffer);
+      const top = boxes(view, 0, buffer.byteLength);
+      const moov = top.find((b) => b.type === "moov");
+      const moofs = top.filter((b) => b.type === "moof");
+      if (!moov || !moofs.length) return { buffer, changed: false, fragmented: false };
+      const mvhd = child(view, moov, "mvhd");
+      if (!mvhd) return { buffer, changed: false, fragmented: true };
+      const movieScale = view.getUint32(mvhd.body + (view.getUint8(mvhd.body) ? 20 : 12)) || 1000;
+      const mvex = child(view, moov, "mvex");
+      const trex = new Map();
+      if (mvex) for (const t of boxes(view, mvex.body, mvex.end).filter((b) => b.type === "trex")) {
+        trex.set(view.getUint32(t.body + 4), view.getUint32(t.body + 12));
+      }
+      const tracks = [];
+      for (const trak of boxes(view, moov.body, moov.end).filter((b) => b.type === "trak")) {
+        const tkhd = child(view, trak, "tkhd");
+        const mdhd = path(view, trak, ["mdia", "mdhd"]);
+        if (!tkhd || !mdhd) continue;
+        const tv = view.getUint8(tkhd.body);
+        const id = view.getUint32(tkhd.body + (tv ? 20 : 12));
+        const mv = view.getUint8(mdhd.body);
+        tracks.push({
+          id, tkhd, mdhd,
+          scale: view.getUint32(mdhd.body + (mv ? 20 : 12)) || movieScale,
+          end: 0, sum: 0, lastDur: 0
+        });
+      }
+      const sane = (d, scale) => d > 0 && d < scale * 60; // a single sample longer than 60 s is a wrapped/invalid value
+      for (const moof of moofs) {
+        for (const traf of boxes(view, moof.body, moof.end).filter((b) => b.type === "traf")) {
+          const tfhd = child(view, traf, "tfhd");
+          if (!tfhd) continue;
+          const tf = view.getUint32(tfhd.body) & 0xffffff;
+          const id = view.getUint32(tfhd.body + 4);
+          const tr = tracks.find((t) => t.id === id);
+          if (!tr) continue;
+          let p = tfhd.body + 8;
+          if (tf & 0x1) p += 8;
+          if (tf & 0x2) p += 4;
+          let defDur = trex.get(id) || 0;
+          if (tf & 0x8) { defDur = view.getUint32(p); p += 4; }
+          let base = null;
+          const tfdt = child(view, traf, "tfdt");
+          if (tfdt) base = view.getUint8(tfdt.body) ? Number(view.getBigUint64(tfdt.body + 4)) : view.getUint32(tfdt.body + 4);
+          let fragDur = 0;
+          for (const trun of boxes(view, traf.body, traf.end).filter((b) => b.type === "trun")) {
+            const rf = view.getUint32(trun.body) & 0xffffff;
+            const n = view.getUint32(trun.body + 4);
+            let q = trun.body + 8;
+            if (rf & 0x1) q += 4;
+            if (rf & 0x4) q += 4;
+            for (let i = 0; i < n; i++) {
+              let d = defDur;
+              if (rf & 0x100) { d = view.getUint32(q); q += 4; }
+              if (rf & 0x200) q += 4;
+              if (rf & 0x400) q += 4;
+              if (rf & 0x800) q += 4;
+              if (!sane(d, tr.scale)) d = sane(tr.lastDur, tr.scale) ? tr.lastDur : (sane(defDur, tr.scale) ? defDur : 0);
+              else tr.lastDur = d;
+              fragDur += d;
+            }
+          }
+          const start = base !== null ? base : tr.sum;
+          tr.sum = start + fragDur;
+          tr.end = Math.max(tr.end, start + fragDur, tr.sum);
+        }
+      }
+      const readDur = (box, off64, off32) => view.getUint8(box.body) ? Number(view.getBigUint64(box.body + off64)) : view.getUint32(box.body + off32);
+      let changed = false;
+      let movieDur = 0;
+      const writes = [];
+      for (const tr of tracks) {
+        if (!tr.end) continue;
+        const md = tr.end;
+        const tk = Math.round(tr.end * movieScale / tr.scale);
+        movieDur = Math.max(movieDur, tk);
+        const mdv = view.getUint8(tr.mdhd.body);
+        const tkv = view.getUint8(tr.tkhd.body);
+        const curMd = readDur(tr.mdhd, 24, 16);
+        const curTk = readDur(tr.tkhd, 28, 20);
+        // Only fix headers that are missing or clearly short; never shrink a correct value.
+        if (curMd < md * 0.98) { writes.push([tr.mdhd.body + (mdv ? 24 : 16), mdv, md]); changed = true; }
+        if (curTk < tk * 0.98) { writes.push([tr.tkhd.body + (tkv ? 28 : 20), tkv, tk]); changed = true; }
+      }
+      const mvv = view.getUint8(mvhd.body);
+      const curMv = readDur(mvhd, 24, 16);
+      if (movieDur && curMv < movieDur * 0.98) { writes.push([mvhd.body + (mvv ? 24 : 16), mvv, movieDur]); changed = true; }
+      if (!changed) return { buffer, changed: false, fragmented: true, durationSec: movieDur / movieScale };
+      const out = buffer.slice(0);
+      const ov = new DataView(out);
+      for (const [off, v, val] of writes) {
+        if (v) ov.setBigUint64(off, BigInt(Math.round(val)));
+        else ov.setUint32(off, Math.min(0xffffffff, Math.round(val)));
+      }
+      return { buffer: out, changed: true, fragmented: true, durationSec: movieDur / movieScale };
     }
 
     // Horizontal flip in the track matrix. Players that honor tkhd (AVFoundation, QuickTime,
@@ -2597,8 +2713,11 @@
     function openReview(item, { fresh = false, saved = true } = {}) {
       closeReview(true);
       const url = URL.createObjectURL(item.blob);
-      const file = new File([item.blob], fileName(item), { type: item.mime || item.blob.type || "video/mp4" });
-      current = { item, url, file };
+      // Plain container type (no codecs parameter) so Photos / Files / share targets accept the file.
+      const rawType = item.mime || item.blob.type || "video/mp4";
+      const fileType = /webm/i.test(rawType) ? "video/webm" : "video/mp4";
+      const file = new File([item.blob], fileName(item), { type: fileType });
+      current = { item, url, file, dlUrl: null };
       $("reviewTitle").textContent = fresh ? "촬영 완료" : whenLabel(item.createdAt);
       const v = $("reviewVideo");
       v.poster = item.thumb || "";
@@ -2624,7 +2743,11 @@
       v.pause();
       v.removeAttribute("src");
       v.load();
-      if (current) URL.revokeObjectURL(current.url);
+      if (current) {
+        URL.revokeObjectURL(current.url);
+        // A download URL is kept alive for a while after the tap; drop it only once that has passed.
+        if (current.dlUrl) { const u = current.dlUrl; setTimeout(() => URL.revokeObjectURL(u), 120000); }
+      }
       current = null;
       $("reviewSheet").hidden = true;
     }
@@ -2647,13 +2770,25 @@
     }
     function downloadCurrent() {
       if (!current) return;
+      const c = current;
+      const status = $("saveStatus");
+      // Own blob URL for the download, separate from the preview's, and revoked late:
+      // iOS reads the blob after the click returns, and revoking early gives WebKitBlobResource error 1.
+      if (c.dlUrl) URL.revokeObjectURL(c.dlUrl);
+      c.dlUrl = URL.createObjectURL(c.file);
       const a = document.createElement("a");
-      a.href = current.url;
-      a.download = current.file.name;
+      a.href = c.dlUrl;
+      a.download = c.file.name;
+      a.rel = "noopener";
+      a.style.display = "none";
       document.body.appendChild(a);
       a.click();
-      a.remove();
-      $("saveStatus").textContent = "파일로 받았어요. 아이폰에서는 ‘파일’ 앱의 다운로드 폴더에 들어가요.";
+      setTimeout(() => a.remove(), 1000);
+      const old = c.dlUrl;
+      setTimeout(() => { if (c.dlUrl === old) { URL.revokeObjectURL(old); c.dlUrl = null; } }, 180000);
+      status.textContent = isIOS()
+        ? "파일로 받기를 눌렀어요. 아이폰에서는 ‘파일’ 앱의 다운로드 폴더에 들어가요. 영상이 화면에 열리면 공유 버튼 → ‘파일에 저장’ 또는 ‘비디오 저장’을 누르세요. 사진첩에 넣으려면 ‘사진첩에 저장’이 가장 확실해요."
+        : "파일로 받았어요.";
     }
     function disarm(btn) {
       btn.classList.remove("armed");
@@ -2831,7 +2966,7 @@
       get micState() { return micStateLabel(); },
       get ns() { return prefs.ns; },
       get mirror() { return mirrorOn(); },
-      inspectMp4, parseAudioMp4, setVideoMirror
+      inspectMp4, parseAudioMp4, setVideoMirror, repairFragmentDurations
     };
   </script>
 </body>
