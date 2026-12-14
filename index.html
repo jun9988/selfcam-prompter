@@ -770,9 +770,13 @@
 
     // ---------- preferences ----------
     const prefs = Object.assign(
-      { ratio: "auto", quality: "hd", mirror: true, mirrorBack: false, ns: true, fit: "contain", speed: 1.6, size: 28, boost: 2 },
+      { ratio: "9:16", quality: "hd", mirror: true, mirrorBack: false, ns: true, fit: "contain", speed: 1.6, size: 28, boost: 2 },
       readJSON(LS_PREFS)
     );
+    // Portrait by default. Phones that saved the old "auto" default move to portrait once;
+    // after that, choosing 자동 is kept.
+    const migratePortrait = prefs.ratioDefault !== 3;
+    if (migratePortrait) { prefs.ratio = "9:16"; prefs.ratioDefault = 3; }
     if (![1, 2, 3].includes(Number(prefs.boost))) prefs.boost = 2;
     else prefs.boost = Number(prefs.boost);
     if (typeof prefs.mirror !== "boolean") prefs.mirror = true;
@@ -1947,8 +1951,11 @@
       }
       r.mr.ondataavailable = (e) => { if (e.data && e.data.size) r.mrChunks.push(e.data); };
       r.mrStopped = new Promise((resolve) => { r.mr.onstop = resolve; });
-      try { r.mr.start(); }
-      catch (e) { r.mr.start(1000); }
+      // Safari 26/27 bug (WebKit 315091): MP4 recording started with start() stops writing
+      // video samples after ~13-16 s while audio keeps going, so playback freezes on one frame.
+      // A 1000 ms timeslice avoids it; the 1 s chunks concatenate into one normal MP4.
+      try { r.mr.start(1000); }
+      catch (e) { r.mr.start(); }
     }
     function startMediaRecorderFallback(r) {
       if (typeof MediaRecorder !== "function" || typeof r.canvas.captureStream !== "function") {
@@ -2810,6 +2817,7 @@
     // ---------- start ----------
     $("speedRange").value = prefs.speed;
     $("sizeRange").value = prefs.size;
+    if (migratePortrait) savePrefs();
     syncType();
     loadScript();
     layout();
